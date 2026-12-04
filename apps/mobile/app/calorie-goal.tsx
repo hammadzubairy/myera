@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn, Field, IconBtn, Screen, Title } from '../src/components/ui';
 import { api } from '../src/lib/api';
@@ -33,7 +34,7 @@ export default function CalorieGoalScreen() {
       setLoading(true);
       await api.setCalorieGoal(n);
       await refreshProfile();
-      router.back();
+      goBackOr('/(tabs)/me');
     } catch (e: any) {
       notify('Could not save', e.message || String(e));
     } finally {
@@ -50,7 +51,7 @@ export default function CalorieGoalScreen() {
         >
           <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
             <View style={styles.top}>
-              <IconBtn onPress={() => router.back()}>
+              <IconBtn onPress={() => goBackOr('/(tabs)/me')}>
                 <Text style={styles.back}>‹</Text>
               </IconBtn>
               <Title>Calorie goal</Title>

@@ -4,6 +4,10 @@ import { router } from 'expo-router';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { colors, fonts, radii } from '../theme';
 import { api } from '../lib/api';
+import {
+  setAnnouncementUnreadCount,
+  subscribeAnnouncementUnread,
+} from '../lib/announcementsCache';
 
 type TabBarProps = {
   state: {
@@ -110,10 +114,12 @@ export function StandaloneTabBar({ active = 'today' }: { active?: string }) {
 export function MyEraTabBar({ state, descriptors, navigation }: TabBarProps) {
   const [communityUnread, setCommunityUnread] = useState(0);
 
+  useEffect(() => subscribeAnnouncementUnread(setCommunityUnread), []);
+
   const loadUnread = useCallback(async () => {
     try {
       const uc = await api.getAnnouncementUnreadCount();
-      setCommunityUnread(uc.count || 0);
+      setAnnouncementUnreadCount(uc.count || 0);
     } catch {
       /* keep prior */
     }
@@ -263,9 +269,9 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   label: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.todayCream,
     flexShrink: 0,
   },

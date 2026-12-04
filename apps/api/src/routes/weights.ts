@@ -1,9 +1,11 @@
 import { Router } from 'express';
-import { chartRangeSchema, createWeightLogSchema, type ChartRange } from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+import { chartRangeSchema, createWeightLogSchema, type ChartRange } from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
 
 const router = Router();
+
+router.use(requireAuth, requireActiveMember);
 
 function rangeStart(range: ChartRange): string | null {
   if (range === 'all') return null;

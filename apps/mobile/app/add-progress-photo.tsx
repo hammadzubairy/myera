@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Btn, Field, IconBtn, Screen, Title } from '../src/components/ui';
+import { DateField } from '../src/components/DateTimeFields';
+import { Btn, IconBtn, Screen, Title } from '../src/components/ui';
 import { KeyboardFormScroll } from '../src/components/KeyboardFormScroll';
 import { api, uploadImage } from '../src/lib/api';
 import { beginEditImageSession } from '../src/lib/editImageSession';
@@ -44,7 +46,7 @@ export default function AddProgressPhotoScreen() {
         url: up.url,
         public_id: up.publicId,
       });
-      router.back();
+      goBackOr('/(tabs)/progress');
     } catch (e: any) {
       notify('Could not save photo', e.message || String(e));
     } finally {
@@ -57,7 +59,7 @@ export default function AddProgressPhotoScreen() {
       <SafeAreaView style={styles.safe}>
         <KeyboardFormScroll contentContainerStyle={styles.scroll}>
           <View style={styles.top}>
-            <IconBtn onPress={() => router.back()}>
+            <IconBtn onPress={() => goBackOr('/(tabs)/progress')}>
               <Text style={styles.back}>‹</Text>
             </IconBtn>
             <Title>Add photo</Title>
@@ -81,7 +83,7 @@ export default function AddProgressPhotoScreen() {
             <Btn title="Edit Image" variant="ghost" onPress={openEditor} />
           ) : null}
 
-          <Field label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} />
+          <DateField label="Date" value={date} onChange={setDate} />
           <Btn title="Save photo" onPress={save} loading={loading} disabled={!photo} />
         </KeyboardFormScroll>
       </SafeAreaView>

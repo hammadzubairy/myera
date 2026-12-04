@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "My Era-RX",
+    "name": "My Era Rx",
     "slug": "myera",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -8,7 +8,7 @@
     "scheme": "myera",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.myerarx.app",
       "usesAppleSignIn": true
     },
@@ -21,8 +21,15 @@
       },
       "package": "com.myerarx.app",
       "versionCode": 5,
-      "permissions": ["POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"],
-      "usesCleartextTraffic": true
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "usesCleartextTraffic": false
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -45,8 +52,9 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow My Era-RX to access your photos for your profile, progress pictures, and posts.",
-          "cameraPermission": "Allow My Era-RX to take progress photos."
+          "photosPermission": "Allow My Era Rx to access your photos for your profile, progress pictures, and posts.",
+          "cameraPermission": "Allow My Era Rx to take progress photos.",
+          "microphonePermission": false
         }
       ],
       [
@@ -57,7 +65,8 @@
           "backgroundColor": "#0F3D46"
         }
       ],
-      "expo-status-bar"
+      "expo-status-bar",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true

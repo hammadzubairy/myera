@@ -7,10 +7,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { DateField } from '../src/components/DateTimeFields';
 import { Btn, Field, IconBtn, Muted, Screen, Title } from '../src/components/ui';
 import { api } from '../src/lib/api';
+import { goBackOr } from '../src/lib/nav';
 import { colors } from '../src/theme';
 import { notify } from '../src/lib/notify';
 
@@ -42,9 +44,6 @@ export default function ChangeDoseScreen() {
             setMedication(target.medication_name);
             setAmount(String(target.amount_mg));
           }
-        } else if (active.length === 0) {
-          // First medication: suggest the common one
-          setMedication((m) => m || 'Semaglutide');
         }
       })
       .catch(() => undefined);
@@ -63,7 +62,7 @@ export default function ChangeDoseScreen() {
       };
       if (regimenId) await api.changeRegimen({ ...body, regimen_id: regimenId });
       else await api.createRegimen(body);
-      router.back();
+      goBackOr('/(tabs)/today');
     } catch (e: any) {
       notify('Could not save dose', e.message || String(e));
     } finally {
@@ -80,7 +79,7 @@ export default function ChangeDoseScreen() {
         >
           <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
             <View style={styles.top}>
-              <IconBtn onPress={() => router.back()}>
+              <IconBtn onPress={() => goBackOr('/(tabs)/today')}>
                 <Text style={styles.back}>‹</Text>
               </IconBtn>
               <Title>{isChange ? 'Change dose' : 'Add dose'}</Title>
@@ -92,14 +91,19 @@ export default function ChangeDoseScreen() {
                 : 'Add a medication. Any doses you already take stay active.'}
             </Muted>
             <View style={styles.form}>
-              <Field label="Medication" value={medication} onChangeText={setMedication} />
+              <Field
+                label="Medication"
+                value={medication}
+                onChangeText={setMedication}
+                placeholder="e.g. Semaglutide"
+              />
               <Field
                 label="Amount (mg)"
                 value={amount}
                 onChangeText={setAmount}
                 keyboardType="decimal-pad"
               />
-              <Field label="Start date (YYYY-MM-DD)" value={startDate} onChangeText={setStartDate} />
+              <DateField label="Start date" value={startDate} onChange={setStartDate} />
               <Btn title="Save" onPress={save} loading={loading} />
             </View>
           </ScrollView>

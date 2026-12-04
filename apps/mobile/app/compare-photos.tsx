@@ -10,9 +10,10 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CompareSlider } from '../src/components/CompareSlider';
-import { Btn, Card, IconBtn, Screen, Seg, Switch, Title } from '../src/components/ui';
+import { Btn, Card, IconBtn, Screen, Switch, Title } from '../src/components/ui';
 import { api } from '../src/lib/api';
 import { formatPhotoLabel } from '../src/lib/photoLabels';
 import { notify } from '../src/lib/notify';
@@ -52,18 +53,20 @@ export default function ComparePhotosScreen() {
       if (id === afterId) {
         setAfterId(beforeId);
         setBeforeId(id);
-        return;
+      } else {
+        setBeforeId(id);
       }
-      setBeforeId(id);
+      setAssignSide('after');
       return;
     }
     if (id === afterId) return;
     if (id === beforeId) {
       setBeforeId(afterId);
       setAfterId(id);
-      return;
+    } else {
+      setAfterId(id);
     }
-    setAfterId(id);
+    setAssignSide('before');
   }
 
   return (
@@ -84,7 +87,7 @@ export default function ComparePhotosScreen() {
           }
         >
           <View style={styles.top}>
-            <IconBtn onPress={() => router.back()}>
+            <IconBtn onPress={() => goBackOr('/(tabs)/progress')}>
               <Text style={styles.back}>‹</Text>
             </IconBtn>
             <Title>Compare</Title>
@@ -100,17 +103,9 @@ export default function ComparePhotosScreen() {
                 leftLabel={`Before · ${formatPhotoLabel(before)}`}
                 rightLabel={`After · ${formatPhotoLabel(after)}`}
               />
-              <Text style={styles.hint}>Drag to compare</Text>
-              <View style={styles.assignSeg}>
-                <Seg
-                  options={[
-                    { key: 'before', label: 'Before' },
-                    { key: 'after', label: 'After' },
-                  ]}
-                  value={assignSide}
-                  onChange={(k) => setAssignSide(k as 'before' | 'after')}
-                />
-              </View>
+              <Text style={styles.hint}>
+                Drag to compare. Tap a photo to set Before, then After.
+              </Text>
             </>
           ) : (
             <>
@@ -181,7 +176,7 @@ export default function ComparePhotosScreen() {
               style={{ marginTop: 12 }}
               onPress={() => {
                 notify('Comparison saved', 'Your before and after photos are set.');
-                router.back();
+                goBackOr('/(tabs)/progress');
               }}
             />
           ) : null}

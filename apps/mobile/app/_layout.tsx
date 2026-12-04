@@ -23,6 +23,8 @@ import {
 } from '@expo-google-fonts/dm-sans';
 import * as SplashScreen from 'expo-splash-screen';
 import { AuthProvider } from '../src/lib/auth';
+import { AppDialogHost } from '../src/components/AppDialog';
+import { AppErrorBoundary } from '../src/components/AppErrorBoundary';
 import { InjectionDayModal } from '../src/components/InjectionDayModal';
 import { colors } from '../src/theme';
 
@@ -64,6 +66,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.sand }}>
+      <AppErrorBoundary>
       <AuthProvider>
         <StatusBar style="light" />
         <Stack
@@ -79,6 +82,10 @@ export default function RootLayout() {
           <Stack.Screen name="(auth)" />
           <Stack.Screen name="onboarding/profile" />
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen
+            name="help-about"
+            options={{ presentation: 'card', animation: 'slide_from_right', animationDuration: 320 }}
+          />
           <Stack.Screen
             name="dose"
             options={{ presentation: 'card', animation: 'slide_from_right', animationDuration: 320 }}
@@ -148,9 +155,15 @@ export default function RootLayout() {
             name="post/[id]"
             options={{ presentation: 'card', animation: 'slide_from_right', animationDuration: 320 }}
           />
+          <Stack.Screen
+            name="legal/[slug]"
+            options={{ presentation: 'card', animation: 'slide_from_right', animationDuration: 320 }}
+          />
         </Stack>
         <InjectionDayModal />
+        <AppDialogHost />
       </AuthProvider>
+      </AppErrorBoundary>
     </GestureHandlerRootView>
   );
 }

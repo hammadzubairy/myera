@@ -65,7 +65,12 @@ export function Btn({
 }: BtnProps) {
   const vStyle =
     variant === 'primary' ? styles.btnPrimary : variant === 'dark' ? styles.btnDark : styles.btnGhost;
-  const tStyle = variant === 'ghost' ? styles.btnGhostText : styles.btnLightText;
+  const tStyle =
+    variant === 'ghost'
+      ? styles.btnGhostText
+      : variant === 'dark'
+        ? styles.btnDarkText
+        : styles.btnLightText;
   const scale = useSharedValue(1);
   const anim = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
   return (
@@ -330,6 +335,7 @@ const styles = StyleSheet.create({
   },
   btnTextSm: { fontSize: 13 },
   btnLightText: { color: colors.onBeige },
+  btnDarkText: { color: colors.white },
   btnGhostText: { color: colors.onBeige },
   fieldWrap: {
     alignSelf: 'stretch',

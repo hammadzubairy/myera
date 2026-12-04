@@ -86,6 +86,31 @@ router.get('/pinned', requireAuth, requireActiveMember, async (req, res) => {
   return res.json({ announcement: pinned });
 });
 
+router.post('/read-all', requireAuth, requireActiveMember, async (req, res) => {
+  const slug = await memberCommunitySlug(req.user!.id);
+  const sb = getAdminClient();
+  const { data, error } = await sb
+    .from('announcements')
+    .select('id, audience')
+    .not('published_at', 'is', null)
+    .order('published_at', { ascending: false })
+    .limit(80);
+  if (error) return res.status(500).json({ error: error.message });
+
+  const visible = (data || []).filter((a: any) => audienceMatch(a.audience, slug));
+  if (!visible.length) return res.json({ ok: true, count: 0 });
+
+  const now = new Date().toISOString();
+  const rows = visible.map((a: any) => ({
+    user_id: req.user!.id,
+    announcement_id: a.id,
+    read_at: now,
+  }));
+  const { error: upsertErr } = await sb.from('announcement_reads').upsert(rows);
+  if (upsertErr) return res.status(500).json({ error: upsertErr.message });
+  return res.json({ ok: true, count: rows.length });
+});
+
 router.post('/:id/read', requireAuth, requireActiveMember, async (req, res) => {
   const { error } = await getAdminClient().from('announcement_reads').upsert({
     user_id: req.user!.id,

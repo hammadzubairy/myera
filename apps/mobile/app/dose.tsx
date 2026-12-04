@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Screen } from '../src/components/ui';
 import { api } from '../src/lib/api';
@@ -81,7 +82,7 @@ export default function DoseScreen() {
         >
           <View style={styles.top}>
             <Pressable
-              onPress={() => router.back()}
+              onPress={() => goBackOr('/(tabs)/today')}
               style={styles.backBtn}
               accessibilityLabel="Back"
             >

@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Platform,
   Pressable,
@@ -20,6 +21,7 @@ import {
 } from '@myera/shared';
 import { brand } from '../../src/assets/brand';
 import { Btn, Card, Screen, Seg, Switch } from '../../src/components/ui';
+import { LoadRetry } from '../../src/components/LoadRetry';
 import { CompareSlider } from '../../src/components/CompareSlider';
 import { WeightChart } from '../../src/components/WeightChart';
 import { api, uploadImage } from '../../src/lib/api';
@@ -39,6 +41,31 @@ const DEMO_THUMBS = [
   brand.after3,
 ] as const;
 
+/** Fixed body zones (order matches lady illustration top → bottom). */
+const BODY_ZONES = [
+  { key: 'chest', label: 'Chest', color: '#C9D6D0' }, // sage
+  { key: 'waist', label: 'Waist', color: '#C49A8A' }, // gold
+  { key: 'hips', label: 'Hips', color: '#9C6E5E' }, // roseDeep
+  { key: 'arms', label: 'Arms', color: '#EDE3D5' }, // beige
+] as const;
+
+const OTHER_DOT = '#6A6862';
+
+function findMeasurement(list: any[], label: string, key?: string) {
+  const needle = label.toLowerCase();
+  return (list || []).find((m) => {
+    const k = String(m?.type?.key || '').toLowerCase();
+    const l = String(m?.type?.label || '').trim().toLowerCase();
+    return (key && k === key) || l === needle;
+  });
+}
+
+function isBodyZoneType(m: any) {
+  const k = String(m?.type?.key || '').toLowerCase();
+  const l = String(m?.type?.label || '').trim().toLowerCase();
+  return BODY_ZONES.some((z) => z.key === k || z.label.toLowerCase() === l);
+}
+
 export default function ProgressScreen() {
   const { profile } = useAuth();
   const units: Units = profile?.units === 'kg_cm' ? 'kg_cm' : 'lb_in';
@@ -53,10 +80,17 @@ export default function ProgressScreen() {
   const [afterId, setAfterId] = useState<string | null>(null);
   const [assignSide, setAssignSide] = useState<'before' | 'after'>('before');
   const [shareOn, setShareOn] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [chartLoading, setChartLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const hasDataRef = useRef(false);
 
   const load = useCallback(async () => {
+    const initial = !hasDataRef.current;
+    if (initial) setLoading(true);
+    setChartLoading(true);
     try {
+      setLoadError(false);
       const [c, m, p] = await Promise.all([
         api.getWeightChart(range),
         api.getMeasurementSummary(),
@@ -71,6 +105,10 @@ export default function ProgressScreen() {
       hasDataRef.current = true;
     } catch (e) {
       console.warn(e);
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+      setChartLoading(false);
     }
   }, [range]);
 
@@ -95,37 +133,26 @@ export default function ProgressScreen() {
     return `${sign}${abs} ${wUnit} since start`;
   })();
 
-  // Weight tile on the Measurements tab
-  const weightPoints: any[] = chart?.points || [];
-  const lastWeighIn: string | null = weightPoints.length
-    ? weightPoints[weightPoints.length - 1].logged_on
-    : null;
-  const weightChange = (() => {
-    if (chart?.delta_lb == null || weightPoints.length < 2) return null;
-    const n = Number(chart.delta_lb);
-    return units === 'kg_cm' ? lbToKg(n) : n;
-  })();
-  const weightRangeLabel =
-    range === 'all' ? 'Since first log' : range === '1m' ? 'Last month' : 'Last 2 months';
-
   function pickThumb(id: string) {
     if (assignSide === 'before') {
       if (id === beforeId) return;
       if (id === afterId) {
         setAfterId(beforeId);
         setBeforeId(id);
-        return;
+      } else {
+        setBeforeId(id);
       }
-      setBeforeId(id);
+      setAssignSide('after');
       return;
     }
     if (id === afterId) return;
     if (id === beforeId) {
       setBeforeId(afterId);
       setAfterId(id);
-      return;
+    } else {
+      setAfterId(id);
     }
-    setAfterId(id);
+    setAssignSide('before');
   }
 
   async function recropPhoto(p: { id: string; url: string }) {
@@ -144,6 +171,16 @@ export default function ProgressScreen() {
     } catch (e: any) {
       notify('Could not update photo', e.message || String(e));
     }
+  }
+
+  if (loadError && !hasDataRef.current && !loading) {
+    return (
+      <Screen>
+        <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+          <LoadRetry onRetry={load} />
+        </SafeAreaView>
+      </Screen>
+    );
   }
 
   return (
@@ -194,100 +231,117 @@ export default function ProgressScreen() {
                   onChange={(k) => setRange(k as ChartRange)}
                 />
               </View>
-              <WeightChart
-                points={chart?.points || []}
-                doseChanges={chart?.dose_changes || []}
-              />
-              <View style={styles.legend}>
-                <View style={styles.legendRow}>
-                  <View style={[styles.dot, { backgroundColor: colors.pine }]} />
-                  <Text style={styles.legendItem}>Weight</Text>
+              {chartLoading ? (
+                <View style={styles.loadingBox}>
+                  <ActivityIndicator color={colors.pine} />
                 </View>
-                <View style={styles.legendRow}>
-                  <View style={[styles.dot, { backgroundColor: colors.gold }]} />
-                  <Text style={styles.legendItem}>Dose changed</Text>
-                </View>
-              </View>
-            </Card>
-          )}
-
-          {seg === 'measurements' && (
-            <Card style={{ marginTop: 2 }}>
-              <View style={styles.rowBetween}>
-                <Text style={styles.section}>Weight</Text>
-                <Text style={styles.meta}>{weightRangeLabel}</Text>
-              </View>
-              <Pressable
-                style={styles.mRow}
-                onPress={() => router.push('/log-weight')}
-                accessibilityLabel="Log weight"
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.mLabel}>Weight</Text>
-                  <Text style={styles.meta}>{lastWeighIn ?? 'No weigh-ins yet'}</Text>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.mVal}>
-                    {chart?.latest_weight_lb != null
-                      ? formatWeightLb(chart.latest_weight_lb, units)
-                      : '—'}
-                  </Text>
-                  {weightChange != null && (
-                    <Text
-                      style={[
-                        styles.change,
-                        { color: weightChange <= 0 ? colors.pineSoft : colors.roseDeep },
-                      ]}
-                    >
-                      {weightChange > 0 ? '+' : '−'}
-                      {Math.abs(weightChange).toFixed(1)} {wUnit}
-                    </Text>
-                  )}
-                </View>
-              </Pressable>
+              ) : (
+                <>
+                  <WeightChart
+                    points={chart?.points || []}
+                    doseChanges={chart?.dose_changes || []}
+                  />
+                  <View style={styles.legend}>
+                    <View style={styles.legendRow}>
+                      <View style={[styles.dot, { backgroundColor: colors.pine }]} />
+                      <Text style={styles.legendItem}>Weight</Text>
+                    </View>
+                    <View style={styles.legendRow}>
+                      <View style={[styles.dot, { backgroundColor: colors.gold }]} />
+                      <Text style={styles.legendItem}>Dose changed</Text>
+                    </View>
+                  </View>
+                </>
+              )}
               <Pressable style={styles.addBtn} onPress={() => router.push('/log-weight')}>
                 <Text style={styles.addText}>Log weight</Text>
               </Pressable>
             </Card>
           )}
 
-          {(seg === 'weight' || seg === 'measurements') && (
-            <Card style={{ marginTop: 12 }}>
+          {seg === 'measurements' && (
+            <Card style={{ marginTop: 2 }}>
               <View style={styles.rowBetween}>
                 <Text style={styles.section}>Measurements</Text>
                 <Text style={styles.meta}>Since first log</Text>
               </View>
-              {measurements
-                .filter((m) => m.latest_value_in != null || m.type.is_system)
-                .map((m) => (
-                  <View key={m.type.id} style={styles.mRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.mLabel}>{m.type.label}</Text>
-                      {!m.type.is_system && (
-                        <Text style={styles.custom}>Custom, added by you</Text>
-                      )}
-                      {m.latest_logged_on && (
-                        <Text style={styles.meta}>{m.latest_logged_on}</Text>
-                      )}
-                    </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={styles.mVal}>
-                        {m.latest_value_in != null ? `${m.latest_value_in} in` : '—'}
-                      </Text>
-                      {m.change_in != null && (
-                        <Text
-                          style={[
-                            styles.change,
-                            { color: m.change_in <= 0 ? colors.pineSoft : colors.roseDeep },
-                          ]}
-                        >
-                          {m.change_in > 0 ? '+' : '−'}
-                          {Math.abs(m.change_in).toFixed(1)} in
-                        </Text>
-                      )}
-                    </View>
+              {loading ? (
+                <View style={styles.loadingBox}>
+                  <ActivityIndicator color={colors.pine} />
+                </View>
+              ) : (
+                <View style={styles.bodyMap}>
+                  <View style={styles.bodyFig}>
+                    <Image
+                      source={brand.bodyLady}
+                      style={styles.bodyLady}
+                      resizeMode="contain"
+                      accessibilityLabel="Body measurement guide"
+                    />
                   </View>
-                ))}
+                  <View style={styles.bodyList}>
+                    {BODY_ZONES.map((zone) => {
+                      const m = findMeasurement(measurements, zone.label, zone.key);
+                      const val = m?.latest_value_in;
+                      return (
+                        <Pressable
+                          key={zone.key}
+                          style={styles.zoneRow}
+                          onPress={() => router.push('/add-measurement')}
+                          accessibilityLabel={`Log ${zone.label}`}
+                        >
+                          <View style={[styles.zoneDot, { backgroundColor: zone.color }]} />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.mLabel}>{zone.label}</Text>
+                            {m?.latest_logged_on ? (
+                              <Text style={styles.meta}>{m.latest_logged_on}</Text>
+                            ) : null}
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={styles.mVal}>
+                              {val != null ? `${val} in` : '—'}
+                            </Text>
+                            {m?.change_in != null && (
+                              <Text
+                                style={[
+                                  styles.change,
+                                  {
+                                    color:
+                                      m.change_in <= 0 ? colors.pineSoft : colors.roseDeep,
+                                  },
+                                ]}
+                              >
+                                {m.change_in > 0 ? '+' : '−'}
+                                {Math.abs(m.change_in).toFixed(1)} in
+                              </Text>
+                            )}
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                    {measurements
+                      .filter((m) => !isBodyZoneType(m) && m.latest_value_in != null)
+                      .map((m) => (
+                        <Pressable
+                          key={m.type.id}
+                          style={styles.zoneRow}
+                          onPress={() => router.push('/add-measurement')}
+                          accessibilityLabel={`Log ${m.type.label}`}
+                        >
+                          <View style={[styles.zoneDot, { backgroundColor: OTHER_DOT }]} />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.mLabel}>{m.type.label}</Text>
+                            <Text style={styles.custom}>Other</Text>
+                            {m.latest_logged_on ? (
+                              <Text style={styles.meta}>{m.latest_logged_on}</Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.mVal}>{m.latest_value_in} in</Text>
+                        </Pressable>
+                      ))}
+                  </View>
+                </View>
+              )}
               <Pressable style={styles.addBtn} onPress={() => router.push('/add-measurement')}>
                 <Text style={styles.addText}>Add a measurement</Text>
               </Pressable>
@@ -305,17 +359,9 @@ export default function ProgressScreen() {
                     leftLabel={`Before · ${formatPhotoLabel(before)}`}
                     rightLabel={`After · ${formatPhotoLabel(after)}`}
                   />
-                  <Text style={styles.dragHint}>Drag to compare</Text>
-                  <View style={styles.assignSeg}>
-                    <Seg
-                      options={[
-                        { key: 'before', label: 'Before' },
-                        { key: 'after', label: 'After' },
-                      ]}
-                      value={assignSide}
-                      onChange={(k) => setAssignSide(k as 'before' | 'after')}
-                    />
-                  </View>
+                  <Text style={styles.dragHint}>
+                    Drag to compare. Tap a photo to set Before, then After.
+                  </Text>
                 </>
               ) : (
                 <>
@@ -451,28 +497,53 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 6,
-    marginBottom: 14,
+    marginTop: 8,
+    marginBottom: 18,
   },
   title: { fontFamily: fonts.display, fontSize: 28, color: colors.onBg, fontWeight: '500' },
   big: { fontFamily: fonts.display, fontSize: 26, color: colors.ink, fontWeight: '500' },
   delta: { fontFamily: fonts.body, color: colors.muted, marginTop: 4, fontSize: 13 },
+  loadingBox: {
+    height: 150,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   legend: { flexDirection: 'row', gap: 16, marginTop: 8 },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   legendItem: { fontFamily: fonts.sub, fontSize: 12, color: colors.muted },
-  section: { fontFamily: fonts.sub, fontSize: 14.5, color: colors.ink, fontWeight: '700' },
+  section: { fontFamily: fonts.displaySemiBold, fontSize: 14.5, color: colors.ink, fontWeight: '600' },
   meta: { fontFamily: fonts.sub, fontSize: 12, color: colors.muted },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  mRow: {
+  bodyMap: {
     flexDirection: 'row',
-    paddingVertical: 12,
-    borderTopWidth: 1,
+    alignItems: 'stretch',
+    gap: 10,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  bodyFig: {
+    width: 118,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bodyLady: {
+    width: 110,
+    height: 210,
+  },
+  bodyList: { flex: 1, justifyContent: 'center' },
+  zoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.chartGrid,
   },
-  mLabel: { fontFamily: fonts.body, fontSize: 16, color: colors.ink },
+  zoneDot: { width: 10, height: 10, borderRadius: 5 },
+  mLabel: { fontFamily: fonts.body, fontSize: 15, color: colors.ink, fontWeight: '600' },
   custom: { fontFamily: fonts.sub, fontSize: 11, color: colors.gold, marginTop: 2 },
-  mVal: { fontFamily: fonts.display, fontSize: 18, color: colors.ink, fontWeight: '500' },
+  mVal: { fontFamily: fonts.display, fontSize: 17, color: colors.ink, fontWeight: '500' },
   change: { fontFamily: fonts.sub, fontSize: 12, marginTop: 2 },
   addBtn: {
     marginTop: 8,

@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Screen } from '../src/components/ui';
@@ -19,6 +20,7 @@ import { api } from '../src/lib/api';
 import { paramStr } from '../src/lib/foodDraft';
 import { decodeHtmlEntities } from '../src/lib/text';
 import { notify } from '../src/lib/notify';
+import { invalidateTab } from '../src/lib/tabFocus';
 import { colors, fonts } from '../src/theme';
 
 type FoodHit = {
@@ -68,6 +70,13 @@ export default function FoodSearchScreen() {
   const [selected, setSelected] = useState<FoodHit | null>(null);
   const [servings, setServings] = useState(1);
   const [saving, setSaving] = useState(false);
+  const [customMode, setCustomMode] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customCalories, setCustomCalories] = useState('');
+  const [customWeight, setCustomWeight] = useState('100');
+  const [customProtein, setCustomProtein] = useState('');
+  const [customCarbs, setCustomCarbs] = useState('');
+  const [customFat, setCustomFat] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -126,6 +135,57 @@ export default function FoodSearchScreen() {
     setServings(1);
   }
 
+  function openCustom() {
+    Keyboard.dismiss();
+    setSelected(null);
+    setCustomMode(true);
+  }
+
+  function closeCustom() {
+    setCustomMode(false);
+  }
+
+  async function commitCustom() {
+    const name = customName.trim();
+    if (!name) return notify('Food name', 'Enter a name for this food.');
+    const calories = Number(customCalories);
+    if (!Number.isFinite(calories) || calories < 0) {
+      return notify('Calories', 'Enter calories for this serving.');
+    }
+    const weightG = Number(customWeight);
+    const serving_label =
+      Number.isFinite(weightG) && weightG > 0 ? `${weightG} g` : 'serving';
+    const protein_g = Math.max(0, Number(customProtein) || 0);
+    const carbs_g = Math.max(0, Number(customCarbs) || 0);
+    const fat_g = Math.max(0, Number(customFat) || 0);
+    try {
+      setSaving(true);
+      await api.createFoodLog({
+        logged_on: date,
+        meal_type: meal,
+        food_name: name,
+        off_code: null,
+        servings: 1,
+        serving_label,
+        calories,
+        protein_g,
+        carbs_g,
+        fat_g,
+      });
+      invalidateTab('food');
+      invalidateTab('today');
+      if (router.canDismiss()) {
+        router.dismissTo('/(tabs)/food');
+      } else {
+        router.replace('/(tabs)/food');
+      }
+    } catch (e: any) {
+      notify('Could not add food', e.message || String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function commit() {
     if (!selected?.name?.trim()) {
       return notify('Could not add food', 'Pick a food from the list first.');
@@ -143,6 +203,8 @@ export default function FoodSearchScreen() {
         serving_label: selected.serving_label || 'serving',
         ...totals,
       });
+      invalidateTab('food');
+      invalidateTab('today');
       if (router.canDismiss()) {
         router.dismissTo('/(tabs)/food');
       } else {
@@ -163,7 +225,7 @@ export default function FoodSearchScreen() {
       <SafeAreaView style={styles.safe} edges={['top']}>
         <View style={styles.header}>
           <Pressable
-            onPress={() => router.back()}
+            onPress={() => goBackOr('/(tabs)/food')}
             style={styles.backBtn}
             accessibilityLabel="Back"
             hitSlop={8}
@@ -176,66 +238,163 @@ export default function FoodSearchScreen() {
           <View style={{ width: 40 }} />
         </View>
 
-        <View style={styles.searchWrap}>
-          <Magnifier />
-          <TextInput
-            style={[styles.searchInput, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null]}
-            placeholder="Search foods"
-            placeholderTextColor={colors.mealAddMuted}
-            value={q}
-            onChangeText={setQ}
-            autoFocus
-            autoCorrect={false}
-            returnKeyType="search"
-          />
-        </View>
+        {!customMode ? (
+          <>
+            <View style={styles.searchWrap}>
+              <Magnifier />
+              <TextInput
+                style={[
+                  styles.searchInput,
+                  Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null,
+                ]}
+                placeholder="Search foods"
+                placeholderTextColor={colors.mealAddMuted}
+                value={q}
+                onChangeText={setQ}
+                autoFocus
+                autoCorrect={false}
+                returnKeyType="search"
+              />
+            </View>
 
-        {loading ? (
-          <ActivityIndicator color={colors.mealAddAccent} style={{ marginVertical: 10 }} />
-        ) : null}
+            <Pressable
+              style={styles.customCta}
+              onPress={openCustom}
+              accessibilityLabel="Add custom food"
+            >
+              <View style={styles.customCtaIcon}>
+                <Text style={styles.customCtaPlus}>+</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.customCtaTitle}>Add custom food</Text>
+                <Text style={styles.customCtaSub}>Name, calories, weight & macros</Text>
+              </View>
+            </Pressable>
 
-        <View style={[styles.listCard, sheetOpen && styles.listCardWithSheet]}>
-          <FlatList
-            data={results}
-            keyExtractor={(item, index) => String(item.code || item.name || index)}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.listContent}
-            ListEmptyComponent={
-              !loading ? (
-                <Text style={styles.empty}>
-                  {error ||
-                    (q.trim().length >= 2
-                      ? 'No foods with calorie data found.'
-                      : 'Suggestions will appear here.')}
-                </Text>
-              ) : null
-            }
-            renderItem={({ item, index }) => (
-              <Pressable
-                style={[styles.row, index > 0 && styles.rowBorder]}
-                onPress={() => selectFood(item)}
-              >
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.rowName} numberOfLines={2}>
-                    {decodeHtmlEntities(item.name)}
-                  </Text>
-                  <Text style={styles.rowMeta}>
-                    {item.serving_label || 'serving'},{' '}
-                    {Math.round(Number(item.calories_per_serving) || 0)} kcal
-                  </Text>
-                </View>
-                <Pressable
-                  style={styles.plusBtn}
-                  onPress={() => selectFood(item)}
-                  hitSlop={6}
-                  accessibilityLabel={`Select ${item.name}`}
-                >
-                  <Text style={styles.plusText}>+</Text>
+            {loading ? (
+              <ActivityIndicator color={colors.mealAddAccent} style={{ marginVertical: 10 }} />
+            ) : null}
+
+            <View style={[styles.listCard, sheetOpen && styles.listCardWithSheet]}>
+              <FlatList
+                data={results}
+                keyExtractor={(item, index) => String(item.code || item.name || index)}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.listContent}
+                ListEmptyComponent={
+                  !loading ? (
+                    <Text style={styles.empty}>
+                      {error ||
+                        (q.trim().length >= 2
+                          ? 'No foods with calorie data found.'
+                          : 'Suggestions will appear here — or add a custom food above.')}
+                    </Text>
+                  ) : null
+                }
+                renderItem={({ item, index }) => (
+                  <Pressable
+                    style={[styles.row, index > 0 && styles.rowBorder]}
+                    onPress={() => selectFood(item)}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.rowName} numberOfLines={2}>
+                        {decodeHtmlEntities(item.name)}
+                      </Text>
+                      <Text style={styles.rowMeta}>
+                        {item.serving_label || 'serving'},{' '}
+                        {Math.round(Number(item.calories_per_serving) || 0)} kcal
+                      </Text>
+                    </View>
+                    <Pressable
+                      style={styles.plusBtn}
+                      onPress={() => selectFood(item)}
+                      hitSlop={6}
+                      accessibilityLabel={`Select ${item.name}`}
+                    >
+                      <Text style={styles.plusText}>+</Text>
+                    </Pressable>
+                  </Pressable>
+                )}
+              />
+            </View>
+          </>
+        ) : (
+          <KeyboardAvoidingView
+            style={{ flex: 1 }}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <View style={styles.customCard}>
+              <View style={styles.customCardHead}>
+                <Text style={styles.customCardTitle}>Custom food</Text>
+                <Pressable onPress={closeCustom} hitSlop={8} accessibilityLabel="Back to search">
+                  <Text style={styles.customCardLink}>Search instead</Text>
                 </Pressable>
+              </View>
+              <Text style={styles.customHint}>
+                Enter the name, calories, and serving weight. Macros are optional.
+              </Text>
+              <CustomField
+                label="Food name"
+                value={customName}
+                onChangeText={setCustomName}
+                placeholder="e.g. Homemade smoothie"
+                autoCapitalize="sentences"
+              />
+              <View style={styles.customRow}>
+                <CustomField
+                  label="Calories (kcal)"
+                  value={customCalories}
+                  onChangeText={setCustomCalories}
+                  placeholder="250"
+                  keyboardType="decimal-pad"
+                  containerStyle={{ flex: 1 }}
+                />
+                <CustomField
+                  label="Weight (g)"
+                  value={customWeight}
+                  onChangeText={setCustomWeight}
+                  placeholder="100"
+                  keyboardType="decimal-pad"
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+              <View style={styles.customRow}>
+                <CustomField
+                  label="Protein (g)"
+                  value={customProtein}
+                  onChangeText={setCustomProtein}
+                  placeholder="0"
+                  keyboardType="decimal-pad"
+                  containerStyle={{ flex: 1 }}
+                />
+                <CustomField
+                  label="Carbs (g)"
+                  value={customCarbs}
+                  onChangeText={setCustomCarbs}
+                  placeholder="0"
+                  keyboardType="decimal-pad"
+                  containerStyle={{ flex: 1 }}
+                />
+                <CustomField
+                  label="Fat (g)"
+                  value={customFat}
+                  onChangeText={setCustomFat}
+                  placeholder="0"
+                  keyboardType="decimal-pad"
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+              <Pressable
+                style={[styles.primary, saving && { opacity: 0.6 }, { marginTop: 8 }]}
+                onPress={commitCustom}
+                disabled={saving}
+                accessibilityLabel="Save custom food"
+              >
+                <Text style={styles.primaryText}>{saving ? 'Adding…' : title}</Text>
               </Pressable>
-            )}
-          />
-        </View>
+            </View>
+          </KeyboardAvoidingView>
+        )}
       </SafeAreaView>
 
       {sheetOpen ? (
@@ -302,6 +461,42 @@ function Tile({ value, label }: { value: string; label: string }) {
   );
 }
 
+function CustomField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  keyboardType,
+  autoCapitalize,
+  containerStyle,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (t: string) => void;
+  placeholder?: string;
+  keyboardType?: 'default' | 'decimal-pad';
+  autoCapitalize?: 'none' | 'sentences' | 'words';
+  containerStyle?: object;
+}) {
+  return (
+    <View style={[styles.customField, containerStyle]}>
+      <Text style={styles.customLabel}>{label}</Text>
+      <TextInput
+        style={[
+          styles.customInput,
+          Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null,
+        ]}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.mealAddMuted}
+        keyboardType={keyboardType}
+        autoCapitalize={autoCapitalize}
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   safe: { flex: 1, paddingHorizontal: 18 },
   header: {
@@ -352,6 +547,93 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: colors.mealAddInk,
     paddingVertical: 0,
+  },
+  customCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.mealAddSheet,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: colors.mealAddHairline,
+  },
+  customCtaIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.mealAddAccent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  customCtaPlus: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: colors.mealAddSheet,
+    lineHeight: 24,
+    marginTop: -1,
+  },
+  customCtaTitle: {
+    fontFamily: fonts.body,
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.mealAddInk,
+  },
+  customCtaSub: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.mealAddMuted,
+    marginTop: 2,
+  },
+  customCard: {
+    flex: 1,
+    backgroundColor: colors.mealAddListBg,
+    borderRadius: 20,
+    padding: 16,
+    marginBottom: Platform.OS === 'web' ? 18 : 24,
+    gap: 12,
+  },
+  customCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  customCardTitle: {
+    fontFamily: fonts.body,
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.mealAddInk,
+  },
+  customCardLink: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.mealAddAccent,
+  },
+  customHint: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.mealAddMuted,
+    marginTop: -4,
+  },
+  customRow: { flexDirection: 'row', gap: 10 },
+  customField: { gap: 6 },
+  customLabel: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.mealAddMuted,
+  },
+  customInput: {
+    backgroundColor: colors.mealAddSheet,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontFamily: fonts.body,
+    fontSize: 16,
+    color: colors.mealAddInk,
   },
   listCard: {
     flex: 1,

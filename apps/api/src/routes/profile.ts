@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import {
+  acceptLegalSchema,
   communityForGender,
   onboardingSchema,
   updateProfileSchema,
-} from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+} from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
 
 const router = Router();
+
+router.use(requireAuth, requireActiveMember);
 
 async function fetchProfile(userId: string) {
   const sb = getAdminClient();
@@ -43,6 +46,33 @@ router.patch('/profile', requireAuth, async (req, res) => {
     .single();
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ profile: data });
+});
+
+/** Persist Terms + Privacy acceptance (version + timestamp). */
+router.post('/accept-legal', async (req, res) => {
+  const parsed = acceptLegalSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.flatten() });
+  }
+  const sb = getAdminClient();
+  const { data, error } = await sb
+    .from('profiles')
+    .update({
+      terms_version: parsed.data.terms_version,
+      privacy_version: parsed.data.privacy_version,
+      legal_accepted_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', req.user!.id)
+    .select('*, community:communities(*)')
+    .single();
+  if (error) return res.status(500).json({ error: error.message });
+  return res.json({
+    profile: data,
+    accepted_at: data?.legal_accepted_at,
+    terms_version: data?.terms_version,
+    privacy_version: data?.privacy_version,
+  });
 });
 
 router.post('/onboarding', requireAuth, async (req, res) => {

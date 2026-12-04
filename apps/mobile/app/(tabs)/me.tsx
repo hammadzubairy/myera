@@ -1,7 +1,8 @@
 import React, { useCallback, useRef, useState } from 'react';
 import {
-  Alert,
+  ActivityIndicator,
   Image,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -21,8 +22,10 @@ import {
 import { Btn, Card, Screen, Switch } from '../../src/components/ui';
 import { useAuth } from '../../src/lib/auth';
 import { api } from '../../src/lib/api';
+import { PRIVACY_URL, TERMS_URL } from '../../src/lib/legalVersions';
 import { colors, fonts } from '../../src/theme';
-import { notify } from '../../src/lib/notify';
+import { LoadRetry } from '../../src/components/LoadRetry';
+import { confirmAsync, notify } from '../../src/lib/notify';
 import { runTabFocusLoad } from '../../src/lib/tabFocus';
 import {
   explainDeniedPermission,
@@ -33,44 +36,56 @@ import {
 } from '../../src/lib/injectionReminders';
 
 export default function MeScreen() {
-  const { profile, signOut, refreshProfile } = useAuth();
+  const { profile, signOut, applyProfile } = useAuth();
   const [communityNotifs, setCommunityNotifs] = useState(true);
+  const [announcementNotifs, setAnnouncementNotifs] = useState(true);
   const [remindersOn, setRemindersOn] = useState(true);
   const [scheduleCount, setScheduleCount] = useState(0);
   const [unitsOpen, setUnitsOpen] = useState(false);
   const [unitsSaving, setUnitsSaving] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const hydratedRef = useRef(false);
+
+  const loadMe = useCallback(async () => {
+    try {
+      setLoadError(false);
+      const [{ prefs }, { schedules }, enabled] = await Promise.all([
+        api.getPushPrefs(),
+        api.getInjectionSchedules(),
+        getRemindersEnabled(),
+      ]);
+      if (prefs) {
+        setCommunityNotifs(prefs.community !== false);
+        setAnnouncementNotifs(prefs.announcements !== false);
+      }
+      setScheduleCount(schedules.length);
+      setRemindersOn(enabled);
+      hydratedRef.current = true;
+    } catch (e) {
+      console.warn(e);
+      setLoadError(true);
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
       let alive = true;
       const cancelFocus = runTabFocusLoad('me', hydratedRef.current, async () => {
-        try {
-          const [{ prefs }, { schedules }, enabled] = await Promise.all([
-            api.getPushPrefs(),
-            api.getInjectionSchedules(),
-            getRemindersEnabled(),
-          ]);
-          if (!alive) return;
-          if (prefs) setCommunityNotifs(prefs.community !== false);
-          setScheduleCount(schedules.length);
-          setRemindersOn(enabled);
-          hydratedRef.current = true;
-        } catch (e) {
-          console.warn(e);
-        }
+        if (!alive) return;
+        await loadMe();
       });
       return () => {
         alive = false;
         cancelFocus();
       };
-    }, [])
+    }, [loadMe])
   );
 
-  async function patchPrefs(patch: { community?: boolean }) {
+  async function patchPrefs(patch: { community?: boolean; announcements?: boolean }) {
     try {
       const { prefs } = await api.updatePushPrefs(patch);
       setCommunityNotifs(prefs.community !== false);
+      setAnnouncementNotifs(prefs.announcements !== false);
     } catch (e: any) {
       notify('Could not update', e.message || String(e));
     }
@@ -106,8 +121,8 @@ export default function MeScreen() {
     }
     try {
       setUnitsSaving(true);
-      await api.updateProfile({ units: next });
-      await refreshProfile();
+      const { profile: p } = await api.updateProfile({ units: next });
+      applyProfile(p);
       setUnitsOpen(false);
     } catch (e: any) {
       notify('Could not update units', e.message || String(e));
@@ -117,39 +132,25 @@ export default function MeScreen() {
   }
 
   async function deleteAccount() {
-    const go = async () => {
-      try {
-        await api.deleteAccount();
-        try {
-          await signOut();
-        } catch {
-          /* the auth user is already gone */
-        }
-        notify('Account deleted', 'Your account and personal data have been removed.');
-        router.replace('/(auth)/welcome');
-      } catch (e: any) {
-        notify('Could not delete', e.message || String(e));
-      }
-    };
-    if (Platform.OS === 'web') {
-      if (
-        typeof window !== 'undefined' &&
-        window.confirm(
-          'Permanently delete your account? This cannot be undone. Tracking data will be scrubbed.'
-        )
-      ) {
-        await go();
-      }
-      return;
-    }
-    Alert.alert(
+    const ok = await confirmAsync(
       'Delete account',
-      'Permanently delete your account? This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: go },
-      ]
+      'Permanently delete your account and personal data (profile, tracking, posts, photos)? This cannot be undone. You can also request deletion on the web without the app.',
+      'Delete',
+      true
     );
+    if (!ok) return;
+    try {
+      await api.deleteAccount();
+      try {
+        await signOut();
+      } catch {
+        /* the auth user is already gone */
+      }
+      notify('Account deleted', 'Your account and personal data have been removed.');
+      router.replace('/(auth)/welcome');
+    } catch (e: any) {
+      notify('Could not delete', e.message || String(e));
+    }
   }
 
   return (
@@ -160,6 +161,8 @@ export default function MeScreen() {
             <Text style={styles.title}>Me</Text>
             <Btn title="Edit" variant="ghost" size="sm" onPress={() => router.push('/edit-profile')} />
           </View>
+
+          {loadError && !hydratedRef.current ? <LoadRetry onRetry={loadMe} /> : null}
 
           <Card>
             <View style={styles.identity}>
@@ -222,21 +225,40 @@ export default function MeScreen() {
               }}
             />
             <SwitchRow
+              title="Clinic announcements"
+              subtitle="Push when the clinic publishes an announcement"
+              value={announcementNotifs}
+              onValueChange={(v) => {
+                setAnnouncementNotifs(v);
+                patchPrefs({ announcements: v });
+              }}
+            />
+            <SwitchRow
               title="Injection reminders"
               subtitle="Weekly notification on your injection days"
               value={remindersOn}
               onValueChange={toggleReminders}
             />
             <Row
-              label="Injection days"
+              label="Shot Days"
               value={scheduleCount ? `${scheduleCount} product${scheduleCount === 1 ? '' : 's'}` : 'Set up'}
               onPress={() => router.push('/injection-schedules')}
             />
             <Row label="Units" value={unitsLabel} onPress={() => setUnitsOpen(true)} />
             <Row
-              label="Privacy and data"
+              label="Help & About"
               value=""
-              onPress={() => notify('Privacy', 'Privacy policy will be linked for store listing.')}
+              onPress={() => router.push('/help-about')}
+            />
+            <Row
+              label="Privacy Policy"
+              value=""
+              onPress={() => Linking.openURL(PRIVACY_URL)}
+            />
+            <Row
+              label="Terms of Use"
+              value=""
+              onPress={() => Linking.openURL(TERMS_URL)}
               last
             />
           </Card>
@@ -263,6 +285,11 @@ export default function MeScreen() {
           <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.modalTitle}>Units</Text>
             <Text style={styles.modalSub}>Weights and heights stay stored as lb / in. This only changes what you see.</Text>
+            {unitsSaving ? (
+              <View style={styles.unitsLoading}>
+                <ActivityIndicator color={colors.pine} />
+              </View>
+            ) : null}
             <Pressable
               style={[styles.modalOption, units === 'lb_in' && styles.modalOptionOn]}
               onPress={() => setUnits('lb_in')}
@@ -281,7 +308,7 @@ export default function MeScreen() {
                 Metric — kg, cm
               </Text>
             </Pressable>
-            <Btn title="Cancel" variant="ghost" onPress={() => setUnitsOpen(false)} />
+            <Btn title="Cancel" variant="ghost" onPress={() => setUnitsOpen(false)} disabled={unitsSaving} />
           </Pressable>
         </Pressable>
       </Modal>
@@ -382,7 +409,7 @@ const styles = StyleSheet.create({
   },
   avatarImg: { width: 70, height: 70 },
   letter: { fontFamily: fonts.display, fontSize: 28, color: colors.pine },
-  name: { fontFamily: fonts.body, fontSize: 20, fontWeight: '700', color: colors.ink },
+  name: { fontFamily: fonts.displaySemiBold, fontSize: 20, fontWeight: '600', color: colors.ink },
   email: { fontFamily: fonts.body, color: colors.muted, marginTop: 3, fontSize: 16 },
   stats: { flexDirection: 'row' },
   stat: { flex: 1, alignItems: 'center' },
@@ -397,7 +424,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.chartGrid,
   },
   rowLast: { borderBottomWidth: 0 },
-  rowLabel: { fontFamily: fonts.body, color: colors.ink, fontWeight: '700', fontSize: 14.5 },
+  rowLabel: { fontFamily: fonts.displaySemiBold, color: colors.ink, fontWeight: '600', fontSize: 14.5 },
   rowSub: {
     fontFamily: fonts.sub,
     color: colors.muted,
@@ -416,6 +443,11 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     padding: 18,
     gap: 10,
+  },
+  unitsLoading: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
   },
   modalTitle: {
     fontFamily: fonts.display,

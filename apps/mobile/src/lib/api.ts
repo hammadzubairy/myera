@@ -2,17 +2,28 @@ import { Platform } from 'react-native';
 import { supabase } from './supabase';
 
 function resolveApiUrl() {
-  const configured = process.env.EXPO_PUBLIC_API_URL || 'http://127.0.0.1:3001';
-  // Chrome on this PC: LAN IPs often fail; prefer loopback for web
-  if (Platform.OS === 'web') {
-    try {
-      const u = new URL(configured);
-      if (u.hostname.startsWith('192.168.') || u.hostname.startsWith('10.')) {
-        return `http://127.0.0.1:${u.port || '3001'}`;
+  const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
+
+  if (__DEV__) {
+    const url = configured || 'http://127.0.0.1:3001';
+    // Chrome on this PC: LAN IPs often fail; prefer loopback for web
+    if (Platform.OS === 'web') {
+      try {
+        const u = new URL(url);
+        if (u.hostname.startsWith('192.168.') || u.hostname.startsWith('10.')) {
+          return `http://127.0.0.1:${u.port || '3001'}`;
+        }
+      } catch {
+        /* keep configured */
       }
-    } catch {
-      /* keep configured */
     }
+    return url;
+  }
+
+  if (!configured || !/^https:\/\//i.test(configured)) {
+    throw new Error(
+      'EXPO_PUBLIC_API_URL must be set to an https:// URL in production builds.'
+    );
   }
   return configured;
 }
@@ -35,13 +46,14 @@ async function fetchJson(url: string, init?: RequestInit, timeoutMs = 12_000): P
   try {
     return await fetch(url, { ...init, signal: ctrl.signal });
   } catch (e: any) {
-    if (e?.name === 'AbortError') {
-      throw new Error(`Request timed out (${API_URL}). Is the API running?`);
+    const msg = String(e?.message || '');
+    if (e?.name === 'AbortError' || /canceled|aborted/i.test(msg)) {
+      throw new Error(`Request timed out (${API_URL}). Check your connection and try again.`);
     }
     throw new Error(
-      e?.message?.includes('Network') || e?.message?.includes('Failed to fetch')
+      msg.includes('Network') || msg.includes('Failed to fetch')
         ? `Cannot reach API at ${API_URL}`
-        : e?.message || 'Network request failed'
+        : msg || 'Network request failed'
     );
   } finally {
     clearTimeout(t);
@@ -77,12 +89,20 @@ async function publicRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return json as T;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  timeoutMs = 12_000
+): Promise<T> {
   const headers = await authHeaders();
-  const res = await fetchJson(`${API_URL}${path}`, {
-    ...init,
-    headers: { ...headers, ...(init?.headers || {}) },
-  });
+  const res = await fetchJson(
+    `${API_URL}${path}`,
+    {
+      ...init,
+      headers: { ...headers, ...(init?.headers || {}) },
+    },
+    timeoutMs
+  );
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(formatApiError(json.error, res.statusText || 'Request failed'));
@@ -104,6 +124,13 @@ export const api = {
     request<{ profile: any }>('/me/profile', { method: 'PATCH', body: JSON.stringify(body) }),
   completeOnboarding: (body: unknown) =>
     request<{ profile: any }>('/me/onboarding', { method: 'POST', body: JSON.stringify(body) }),
+  acceptLegal: (body: { terms_version: string; privacy_version: string }) =>
+    request<{
+      profile: any;
+      accepted_at: string;
+      terms_version: string;
+      privacy_version: string;
+    }>('/me/accept-legal', { method: 'POST', body: JSON.stringify(body) }),
   getToday: () => request<any>('/me/today'),
   getRegimens: () => request<{ regimens: any[] }>('/doses/regimens'),
   createRegimen: (body: unknown) =>
@@ -149,10 +176,14 @@ export const api = {
       body: JSON.stringify({ folder }),
     }),
   uploadImageData: (folder: CloudinaryFolder, image: string) =>
-    request<{ url: string; publicId: string }>('/uploads/image', {
-      method: 'POST',
-      body: JSON.stringify({ folder, image }),
-    }),
+    request<{ url: string; publicId: string }>(
+      '/uploads/image',
+      {
+        method: 'POST',
+        body: JSON.stringify({ folder, image }),
+      },
+      120_000
+    ),
 
   // Photos
   getPhotos: () => request<{ photos: any[] }>('/photos'),
@@ -180,6 +211,15 @@ export const api = {
 
   // Community
   getCommunityFeed: () => request<{ community: any; posts: any[] }>('/community/feed'),
+  getGuidelinesStatus: () =>
+    request<{ accepted: boolean; version: string; accepted_at: string | null }>(
+      '/community/guidelines-status'
+    ),
+  acceptGuidelines: () =>
+    request<{ accepted: boolean; version: string; accepted_at: string }>(
+      '/community/accept-guidelines',
+      { method: 'POST', body: '{}' }
+    ),
   createPost: (body: unknown) =>
     request<{ post: any }>('/community/posts', { method: 'POST', body: JSON.stringify(body) }),
   deletePost: (id: string) => request(`/community/posts/${id}`, { method: 'DELETE' }),
@@ -230,6 +270,11 @@ export const api = {
   getPinnedAnnouncement: () => request<{ announcement: any | null }>('/announcements/pinned'),
   markAnnouncementRead: (id: string) =>
     request(`/announcements/${id}/read`, { method: 'POST', body: '{}' }),
+  markAllAnnouncementsRead: () =>
+    request<{ ok: boolean; count: number }>('/announcements/read-all', {
+      method: 'POST',
+      body: '{}',
+    }),
 
   // Account
   deleteAccount: () => request<{ ok: boolean }>('/account', { method: 'DELETE' }),
@@ -266,7 +311,11 @@ export async function uploadImage(
   try {
     return await api.uploadImageData(folder, image);
   } catch (first: any) {
-    // One retry for flaky Cloudinary / network
+    const msg = String(first?.message || '');
+    // Don't retry timeouts / aborts — doubles wait and still fails
+    if (/timed out|canceled|aborted/i.test(msg)) {
+      throw new Error(msg || 'Photo upload timed out. Try again on a stronger connection.');
+    }
     try {
       return await api.uploadImageData(folder, image);
     } catch (second: any) {

@@ -11,12 +11,16 @@ import {
   View,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { goBackOr } from '../../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconBtn, Screen, Title } from '../../src/components/ui';
 import { api } from '../../src/lib/api';
 import { useAuth } from '../../src/lib/auth';
-import { notify } from '../../src/lib/notify';
+import { confirmAsync, notify } from '../../src/lib/notify';
 import { colors, fonts } from '../../src/theme';
+
+const GUIDELINES_SUMMARY =
+  'Community rules: be kind; no harassment or body-shaming; no nudity/sexual content; no medical dosing advice to others; no buying, selling, or sourcing medication; no spam.';
 
 export default function PostDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -41,10 +45,34 @@ export default function PostDetailScreen() {
     }, [load])
   );
 
+  async function ensureGuidelinesAccepted(): Promise<boolean> {
+    try {
+      const status = await api.getGuidelinesStatus();
+      if (status.accepted) return true;
+    } catch {
+      /* prompt */
+    }
+    const ok = await confirmAsync(
+      'Community Guidelines',
+      `${GUIDELINES_SUMMARY}\n\nDo you accept these guidelines?`,
+      'I accept'
+    );
+    if (!ok) return false;
+    try {
+      await api.acceptGuidelines();
+      return true;
+    } catch (e: any) {
+      notify('Could not save acceptance', e.message || String(e));
+      return false;
+    }
+  }
+
   async function send() {
     if (!text.trim() || !id) return;
     try {
       setLoading(true);
+      const accepted = await ensureGuidelinesAccepted();
+      if (!accepted) return;
       const { comment } = await api.createComment(id, { body: text.trim() });
       setComments((prev) => [...prev, comment]);
       setText('');
@@ -72,7 +100,7 @@ export default function PostDetailScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.top}>
-            <IconBtn onPress={() => router.back()}>
+            <IconBtn onPress={() => goBackOr('/(tabs)/community')}>
               <Text style={styles.back}>‹</Text>
             </IconBtn>
             <Title>Comments</Title>

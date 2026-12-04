@@ -1,4 +1,5 @@
-import { Alert, Linking, Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
+import { confirmAsync } from './notify';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { colors } from '../theme';
 
@@ -87,17 +88,15 @@ export async function requestPermission(): Promise<PermissionState> {
   return status === 'granted' ? 'granted' : 'denied';
 }
 
-export function explainDeniedPermission() {
-  Alert.alert(
+export async function explainDeniedPermission() {
+  const open = await confirmAsync(
     'Notifications are turned off',
     Platform.OS === 'ios'
       ? 'To get injection-day reminders, open Settings → My Era Rx → Notifications and allow notifications.'
       : 'To get injection-day reminders, open Settings → Apps → My Era Rx → Notifications and allow notifications.',
-    [
-      { text: 'Not now', style: 'cancel' },
-      { text: 'Open settings', onPress: () => Linking.openSettings().catch(() => undefined) },
-    ]
+    'Open settings'
   );
+  if (open) Linking.openSettings().catch(() => undefined);
 }
 
 export async function getRemindersEnabled(): Promise<boolean> {

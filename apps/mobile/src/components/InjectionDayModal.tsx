@@ -91,11 +91,30 @@ export function InjectionDayModal() {
 
   const current = queue[0];
 
-  function dismiss(openLog: boolean) {
+  async function dismiss(openLog: boolean) {
     if (!current) return;
+    const product = current.product_name;
     markPopupShown(current.id);
     setQueue((q) => q.slice(1));
-    if (openLog) router.push('/log-dose');
+    if (!openLog) return;
+    let regimenId: string | undefined;
+    try {
+      const { regimens } = await api.getRegimens();
+      const needle = product.trim().toLowerCase();
+      const match = (regimens || []).find((r) => {
+        const e = r.end_date;
+        const active = e == null || e === '' || String(e) >= '9000-01-01';
+        return active && String(r.medication_name || '').trim().toLowerCase() === needle;
+      });
+      if (match?.id) regimenId = match.id;
+    } catch {
+      // fall through to bare /log-dose
+    }
+    if (regimenId) {
+      router.push({ pathname: '/log-dose', params: { id: regimenId } });
+    } else {
+      router.push('/log-dose');
+    }
   }
 
   return (
@@ -108,8 +127,8 @@ export function InjectionDayModal() {
             {current?.product_name}
           </Text>
           <Text style={styles.body}>
-            A gentle nudge from your future self. Take your dose when you’re ready, then log it to
-            keep your progress on track.
+            Reminder only — follow your healthcare provider’s instructions. When you’re ready, open
+            the app and log the dose you were prescribed.
           </Text>
           {queue.length > 1 ? (
             <Text style={styles.more}>{queue.length - 1} more to go after this one</Text>
@@ -164,5 +183,5 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   more: { fontFamily: fonts.sub, fontSize: 12, color: colors.onBgMuted, marginTop: 4 },
-  btn: { marginTop: 12 },
+  btn: { marginTop: 12, alignSelf: 'stretch', width: '100%' },
 });

@@ -82,32 +82,15 @@ async function processShotReminders() {
       continue;
     }
 
-    // FR-9.7 / FR-10.3 — general copy when hide_on_lockscreen
+    // Never put medication names or mg amounts in notification text (Apple 4.5.4 / HIPAA).
     let title = 'Shot reminder';
-    let body = 'Time for your shot. Open My Era to log your dose.';
+    let body = 'You have a scheduled reminder. Open My Era Rx to log your dose as prescribed.';
     if (kind === 'day_before') {
-      title = 'Shot tomorrow';
-      body = 'Your next shot is tomorrow. Open My Era when you are ready.';
+      title = 'Reminder for tomorrow';
+      body = 'You have a scheduled reminder tomorrow. Open My Era Rx when you are ready.';
     } else if (kind === 'second') {
       title = 'Shot reminder';
-      body = 'Still need to log your dose? Open My Era when you are ready.';
-    } else if (!schedule.hide_on_lockscreen) {
-      // Keep generic even when hide is off — never put weight/photos; dose detail optional via regimen
-      const { data: regimens } = await sb
-        .from('dose_regimens')
-        .select('medication_name, amount_mg')
-        .eq('user_id', schedule.user_id)
-        .or('end_date.is.null,end_date.gte.9000-01-01')
-        .order('start_date', { ascending: false });
-      if (regimens?.length === 1) {
-        const r = regimens[0];
-        body = `Time for your ${Number(r.amount_mg)} mg ${r.medication_name}.`;
-      } else if (regimens && regimens.length > 1) {
-        const list = regimens
-          .map((r) => `${Number(r.amount_mg)} mg ${r.medication_name}`)
-          .join(', ');
-        body = `Time for your shots: ${list}.`;
-      }
+      body = 'Still need to log a dose? Open My Era Rx when you are ready.';
     }
 
     await sendExpoPush(

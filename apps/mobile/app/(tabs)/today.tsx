@@ -19,6 +19,7 @@ import {
   type Units,
 } from '@myera/shared';
 import { Card, Screen } from '../../src/components/ui';
+import { LoadRetry } from '../../src/components/LoadRetry';
 import { ProgressRing } from '../../src/components/ProgressRing';
 import { QuickIcon } from '../../src/components/QuickIcons';
 import { api } from '../../src/lib/api';
@@ -37,15 +38,18 @@ export default function TodayScreen() {
   const { profile } = useAuth();
   const [data, setData] = useState<any>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const dataRef = useRef(data);
   dataRef.current = data;
 
   const load = useCallback(async () => {
     try {
+      setLoadError(false);
       const t = await api.getToday();
       setData(t);
     } catch (e) {
       console.warn(e);
+      setLoadError(true);
     }
   }, []);
 
@@ -91,6 +95,16 @@ export default function TodayScreen() {
   const medSchedule =
     dose?.medication_name != null ? `${dose.medication_name}, weekly` : null;
   const photoUrl = data?.profile?.photo_url || profile?.photo_url || null;
+
+  if (loadError && !data) {
+    return (
+      <Screen style={{ backgroundColor: colors.todayBg }}>
+        <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+          <LoadRetry onRetry={load} />
+        </SafeAreaView>
+      </Screen>
+    );
+  }
 
   return (
     <Screen style={{ backgroundColor: colors.todayBg }}>
@@ -300,9 +314,9 @@ const styles = StyleSheet.create({
     marginBottom: 5,
   },
   hello: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displayMedium,
     fontSize: 36,
-    fontWeight: '700',
+    fontWeight: '500',
     color: colors.onBg,
     letterSpacing: -0.5,
   },
@@ -332,10 +346,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   statVal: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     color: colors.todayInk,
     fontSize: 25,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   rowBetween: {
     flexDirection: 'row',
@@ -372,21 +386,21 @@ const styles = StyleSheet.create({
   },
   doseLeft: { flex: 1, minWidth: 0, paddingRight: 5 },
   doseAmt: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 43,
     lineHeight: 48,
     color: colors.todayInk,
-    fontWeight: '700',
+    fontWeight: '600',
     letterSpacing: -0.6,
   },
   doseAmtEmpty: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 43,
     lineHeight: 48,
     color: colors.todayMuted,
-    fontWeight: '700',
+    fontWeight: '600',
   },
-  doseUnit: { fontSize: 24, fontWeight: '700' },
+  doseUnit: { fontFamily: fonts.displaySemiBold, fontSize: 24, fontWeight: '600' },
   doseMeta: {
     fontFamily: fonts.body,
     color: colors.todayMuted,
@@ -419,15 +433,15 @@ const styles = StyleSheet.create({
     borderTopColor: colors.doseRail,
   },
   doseAmtSmall: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 28,
     lineHeight: 34,
     color: colors.todayInk,
-    fontWeight: '700',
+    fontWeight: '600',
     letterSpacing: -0.4,
     minWidth: 86,
   },
-  doseUnitSmall: { fontSize: 17, fontWeight: '700' },
+  doseUnitSmall: { fontFamily: fonts.displaySemiBold, fontSize: 17, fontWeight: '600' },
   doseListMeta: {
     flex: 1,
     fontFamily: fonts.body,
@@ -435,9 +449,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   doseBtnText: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.onBeige,
   },
   foodCard: {
@@ -459,10 +473,10 @@ const styles = StyleSheet.create({
     fontSize: 17,
   },
   foodInlineBold: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     color: colors.todayInk,
     fontSize: 20,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   barTrack: {
     height: 8,

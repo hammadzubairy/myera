@@ -102,9 +102,12 @@ export const colors = {
   reportBorder: '#D6D2C6',
 } as const;
 
-/** Branding PDF primary = Lora. Design HTML: Lora titles, Jost subheads, DM Sans body. */
+/** Branding PDF primary = Lora. Design HTML: Lora titles, Jost subheads, DM Sans body.
+ * Use displayMedium / displaySemiBold on RN web — fontWeight on `Lora` alone often falls back to sans. */
 export const fonts = {
   display: 'Lora',
+  displayMedium: 'Lora_500Medium',
+  displaySemiBold: 'Lora_600SemiBold',
   displayItalic: 'LoraItalic',
   sub: 'Jost',
   body: 'DMSans',

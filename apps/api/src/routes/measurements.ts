@@ -1,9 +1,11 @@
 import { Router } from 'express';
-import { createMeasurementLogSchema, createMeasurementTypeSchema } from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+import { createMeasurementLogSchema, createMeasurementTypeSchema } from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
 
 const router = Router();
+
+router.use(requireAuth, requireActiveMember);
 
 router.get('/types', requireAuth, async (req, res) => {
   const sb = getAdminClient();

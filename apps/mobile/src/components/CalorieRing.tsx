@@ -68,9 +68,9 @@ export function CalorieRing({
 const styles = StyleSheet.create({
   center: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   num: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 31,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.todayInk,
     lineHeight: 35,
   },

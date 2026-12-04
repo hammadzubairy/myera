@@ -1,6 +1,5 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Image,
   Modal,
   Platform,
@@ -18,10 +17,15 @@ import { REPORT_REASON_LABELS, type ReportReason } from '@myera/shared';
 import Svg, { Path } from 'react-native-svg';
 import { PostPhotoGrid } from '../../src/components/PostPhotoGrid';
 import { Screen } from '../../src/components/ui';
+import { LoadRetry } from '../../src/components/LoadRetry';
 import { api } from '../../src/lib/api';
-import { prefetchAnnouncements } from '../../src/lib/announcementsCache';
+import {
+  prefetchAnnouncements,
+  setAnnouncementUnreadCount,
+  subscribeAnnouncementUnread,
+} from '../../src/lib/announcementsCache';
 import { useAuth } from '../../src/lib/auth';
-import { notify } from '../../src/lib/notify';
+import { confirmAsync, notify } from '../../src/lib/notify';
 import { runTabFocusLoad } from '../../src/lib/tabFocus';
 import { colors, fonts } from '../../src/theme';
 
@@ -41,24 +45,30 @@ export default function CommunityScreen() {
   const [commentSending, setCommentSending] = useState(false);
   const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
   const [likingIds, setLikingIds] = useState<Record<string, true>>({});
+  const [loadError, setLoadError] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const postsRef = useRef(posts);
   postsRef.current = posts;
 
+  useEffect(() => subscribeAnnouncementUnread(setUnread), []);
+
   const load = useCallback(async () => {
     try {
+      setLoadError(false);
       const [r, uc] = await Promise.all([
         api.getCommunityFeed(),
         api.getAnnouncementUnreadCount().catch(() => ({ count: 0 })),
       ]);
       const list = r.posts || [];
       setPosts(list);
-      setUnread(uc.count || 0);
+      setAnnouncementUnreadCount(uc.count || 0);
 
       const map: Record<string, any> = {};
       for (const p of list) {
         if (p.latest_comment) map[p.id] = p.latest_comment;
       }
       setPreviewComments(map);
+      setHydrated(true);
 
       // Warm announcements cache so the bell screen opens instantly
       prefetchAnnouncements(async () => {
@@ -67,6 +77,7 @@ export default function CommunityScreen() {
       }).catch(() => undefined);
     } catch (e: any) {
       console.warn(e);
+      setLoadError(true);
     }
   }, []);
 
@@ -155,15 +166,9 @@ export default function CommunityScreen() {
     }
   }
 
-  function confirmDelete(post: any) {
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm('Delete this post?')) deleteOwn(post);
-      return;
-    }
-    Alert.alert('Delete post', 'Delete this post?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deleteOwn(post) },
-    ]);
+  async function confirmDelete(post: any) {
+    const ok = await confirmAsync('Delete post', 'Delete this post?', 'Delete', true);
+    if (ok) deleteOwn(post);
   }
 
   async function submitReport(reason: ReportReason) {
@@ -191,7 +196,10 @@ export default function CommunityScreen() {
       setReporting(true);
       await api.hideMember(authorId);
       setReportPost(null);
-      notify('Hidden', `Posts from ${firstName(reportPost.author_name)} won’t show in your feed.`);
+      notify(
+        'Blocked',
+        `Posts and comments from ${firstName(reportPost.author_name)} won’t show for you anymore.`
+      );
       await load();
     } catch (e: any) {
       notify('Could not hide', e.message || String(e));
@@ -206,6 +214,16 @@ export default function CommunityScreen() {
       return;
     }
     setReportPost(post);
+  }
+
+  if (loadError && !hydrated) {
+    return (
+      <Screen style={{ backgroundColor: colors.communityBg }}>
+        <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+          <LoadRetry onRetry={load} />
+        </SafeAreaView>
+      </Screen>
+    );
   }
 
   return (
@@ -458,7 +476,12 @@ export default function CommunityScreen() {
         </Pressable>
       </Modal>
 
-      <Modal visible={!!reportPost} transparent animationType="fade">
+      <Modal
+        visible={!!reportPost}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReportPost(null)}
+      >
         <Pressable style={styles.reportBackdrop} onPress={() => setReportPost(null)}>
           <Pressable style={styles.reportSheet} onPress={(e) => e.stopPropagation()}>
             <View style={styles.reportGrab} />
@@ -491,6 +514,13 @@ export default function CommunityScreen() {
               <Text style={styles.hideBtnText}>
                 Hide posts from {firstName(reportPost?.author_name, 'this member')}
               </Text>
+            </Pressable>
+            <Pressable
+              style={styles.menuItem}
+              onPress={() => setReportPost(null)}
+              disabled={reporting}
+            >
+              <Text style={[styles.reasonText, { color: colors.communityMuted }]}>Cancel</Text>
             </Pressable>
           </Pressable>
         </Pressable>
@@ -528,14 +558,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 6,
-    marginBottom: 14,
+    marginTop: 8,
+    marginBottom: 18,
   },
   title: {
     flex: 1,
-    fontFamily: fonts.body,
+    fontFamily: fonts.displayMedium,
     fontSize: 29,
-    fontWeight: '700',
+    fontWeight: '500',
     color: colors.onBg,
   },
   bellBtn: {
@@ -610,9 +640,9 @@ const styles = StyleSheet.create({
   },
   avatarImg: { width: 38, height: 38 },
   authorName: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     color: colors.communityInk,
-    fontWeight: '700',
+    fontWeight: '600',
     fontSize: 15,
   },
   time: {
@@ -693,9 +723,9 @@ const styles = StyleSheet.create({
   },
   commentAvatarImg: { width: 26, height: 26 },
   commentName: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.communityInk,
   },
   commentBody: {

@@ -1,33 +1,26 @@
 import { Router } from 'express';
-import { v2 as cloudinary } from 'cloudinary';
-import { cloudinarySignSchema } from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+import { cloudinarySignSchema } from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { env } from '../env';
+import {
+  CLOUDINARY_UPLOAD_TYPE,
+  cloudinary,
+  configureCloudinary,
+  signedDeliveryUrl,
+} from '../lib/cloudinary';
 
 const router = Router();
+router.use(requireAuth, requireActiveMember);
 
-function cloudinaryReady() {
-  if (!env.cloudinaryCloudName || !env.cloudinaryApiKey || !env.cloudinaryApiSecret) {
-    return false;
-  }
-  cloudinary.config({
-    cloud_name: env.cloudinaryCloudName,
-    api_key: env.cloudinaryApiKey,
-    api_secret: env.cloudinaryApiSecret,
-    secure: true,
-  });
-  return true;
-}
-
-router.post('/cloudinary-sign', requireAuth, async (req, res) => {
+router.post('/cloudinary-sign', async (req, res) => {
   const parsed = cloudinarySignSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  if (!cloudinaryReady()) return res.status(503).json({ error: 'Cloudinary is not configured' });
+  if (!configureCloudinary()) return res.status(503).json({ error: 'Cloudinary is not configured' });
 
   const timestamp = Math.round(Date.now() / 1000);
   const folder = `${parsed.data.folder}/${req.user!.id}`;
   const signature = cloudinary.utils.api_sign_request(
-    { timestamp, folder },
+    { timestamp, folder, type: CLOUDINARY_UPLOAD_TYPE },
     env.cloudinaryApiSecret
   );
 
@@ -36,15 +29,16 @@ router.post('/cloudinary-sign', requireAuth, async (req, res) => {
     api_key: env.cloudinaryApiKey,
     timestamp,
     folder,
+    type: CLOUDINARY_UPLOAD_TYPE,
     signature,
   });
 });
 
-/** Phone and web both send a data URL. The API uploads it, so the client never signs Cloudinary itself. */
-router.post('/image', requireAuth, async (req, res) => {
+/** Phone and web both send a data URL. The API uploads it as authenticated (not public). */
+router.post('/image', async (req, res) => {
   const parsed = cloudinarySignSchema.safeParse({ folder: req.body?.folder });
   if (!parsed.success) return res.status(400).json({ error: 'Choose a valid upload folder' });
-  if (!cloudinaryReady()) return res.status(503).json({ error: 'Cloudinary is not configured' });
+  if (!configureCloudinary()) return res.status(503).json({ error: 'Cloudinary is not configured' });
 
   const image = String(req.body?.image || '');
   if (!image.startsWith('data:image/')) {
@@ -56,7 +50,11 @@ router.post('/image', requireAuth, async (req, res) => {
 
   try {
     const folder = `${parsed.data.folder}/${req.user!.id}`;
-    const base = { folder, resource_type: 'image' as const };
+    const base = {
+      folder,
+      resource_type: 'image' as const,
+      type: CLOUDINARY_UPLOAD_TYPE,
+    };
     let result;
     try {
       result = await cloudinary.uploader.upload(image, {
@@ -66,7 +64,9 @@ router.post('/image', requireAuth, async (req, res) => {
     } catch {
       result = await cloudinary.uploader.upload(image, base);
     }
-    return res.json({ url: result.secure_url, publicId: result.public_id });
+    const url =
+      signedDeliveryUrl(result.public_id, result.secure_url) || result.secure_url;
+    return res.json({ url, publicId: result.public_id });
   } catch (e: any) {
     const message = e?.message || e?.error?.message || 'Upload failed';
     console.warn('[uploads] cloudinary', message);

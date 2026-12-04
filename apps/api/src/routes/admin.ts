@@ -5,9 +5,10 @@ import {
   adminReportActionSchema,
   adminSuspendSchema,
   createAnnouncementSchema,
-} from '@myera/shared';
+} from '../shared';
 import { requireAuth, requireAdmin } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
+import { destroyPostMedia } from '../lib/cloudinary';
 import { publishAnnouncement } from '../jobs/reminders';
 
 const router = Router();
@@ -62,9 +63,22 @@ router.post('/reports/:id/action', async (req, res) => {
     .eq('status', 'open');
 
   if (parsed.data.action === 'remove') {
+    const { data: post } = await sb
+      .from('community_posts')
+      .select('id, photo_urls, before_url, after_url')
+      .eq('id', report.post_id)
+      .maybeSingle();
+    if (post) await destroyPostMedia(post);
     await sb
       .from('community_posts')
-      .update({ removed_at: now, removed_by: req.user!.id })
+      .update({
+        removed_at: now,
+        removed_by: req.user!.id,
+        moderation_status: 'rejected',
+        photo_urls: [],
+        before_url: null,
+        after_url: null,
+      })
       .eq('id', report.post_id);
   }
 
@@ -74,18 +88,93 @@ router.post('/reports/:id/action', async (req, res) => {
 router.get('/posts', async (req, res) => {
   const sb = getAdminClient();
   const community = String(req.query.community || '');
+  const moderation = String(req.query.moderation || '');
   let q = sb
     .from('community_posts')
-    .select('id, body, author_id, community_id, created_at, removed_at, communities(slug, name)')
+    .select(
+      'id, body, author_id, community_id, created_at, removed_at, moderation_status, photo_urls, before_url, after_url, communities(slug, name)'
+    )
     .order('created_at', { ascending: false })
     .limit(100);
   if (community === 'women' || community === 'men') {
     const { data: c } = await sb.from('communities').select('id').eq('slug', community).maybeSingle();
     if (c) q = q.eq('community_id', c.id);
   }
+  if (moderation === 'pending' || moderation === 'approved' || moderation === 'rejected') {
+    q = q.eq('moderation_status', moderation);
+  }
   const { data, error } = await q;
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ posts: data || [] });
+});
+
+/**
+ * Reactive moderation: remove a live post (and delete its images) on policy violation.
+ * `decision: rejected` = takedown; `decision: approved` restores a wrongly removed post.
+ */
+router.post('/posts/:id/moderate', async (req, res) => {
+  const decision = String(req.body?.decision || '');
+  if (decision !== 'approved' && decision !== 'rejected') {
+    return res.status(400).json({ error: 'decision must be approved or rejected' });
+  }
+  const sb = getAdminClient();
+  const { data: existing, error: findErr } = await sb
+    .from('community_posts')
+    .select('id, photo_urls, before_url, after_url, removed_at')
+    .eq('id', req.params.id)
+    .maybeSingle();
+  if (findErr) return res.status(500).json({ error: findErr.message });
+  if (!existing) return res.status(404).json({ error: 'Post not found' });
+
+  const patch: Record<string, unknown> = {
+    moderation_status: decision,
+    updated_at: new Date().toISOString(),
+  };
+  if (decision === 'rejected') {
+    await destroyPostMedia(existing);
+    patch.removed_at = new Date().toISOString();
+    patch.removed_by = req.user!.id;
+    patch.photo_urls = [];
+    patch.before_url = null;
+    patch.after_url = null;
+  } else {
+    patch.removed_at = null;
+    patch.removed_by = null;
+  }
+
+  const { data, error } = await sb
+    .from('community_posts')
+    .update(patch)
+    .eq('id', req.params.id)
+    .select('id, moderation_status, removed_at')
+    .maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Post not found' });
+  return res.json({ post: data });
+});
+
+router.get('/deletion-requests', async (_req, res) => {
+  const { data, error } = await getAdminClient()
+    .from('account_deletion_requests')
+    .select('*')
+    .eq('status', 'open')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) return res.status(500).json({ error: error.message });
+  return res.json({ requests: data || [] });
+});
+
+router.post('/deletion-requests/:id/complete', async (req, res) => {
+  const { error } = await getAdminClient()
+    .from('account_deletion_requests')
+    .update({
+      status: 'completed',
+      processed_at: new Date().toISOString(),
+      processed_by: req.user!.id,
+    })
+    .eq('id', req.params.id);
+  if (error) return res.status(500).json({ error: error.message });
+  return res.json({ ok: true });
 });
 
 router.get('/members', async (_req, res) => {

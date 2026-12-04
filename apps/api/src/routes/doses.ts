@@ -6,12 +6,14 @@ import {
   createDoseLogSchema,
   createRegimenSchema,
   stopRegimenSchema,
-} from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+} from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
 import { computeNextFireAt } from '../lib/shotSchedule';
 
 const router = Router();
+
+router.use(requireAuth, requireActiveMember);
 
 router.get('/regimens', requireAuth, async (req, res) => {
   const { data, error } = await getAdminClient()

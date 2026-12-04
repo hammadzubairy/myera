@@ -4,23 +4,50 @@ import {
   createPostSchema,
   hideMemberSchema,
   reportPostSchema,
-} from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+} from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
+import {
+  COMMUNITY_GUIDELINES_VERSION,
+  filterUserText,
+} from '../lib/contentFilter';
+import {
+  destroyPostMedia,
+  publicIdFromCloudinaryUrl,
+  signedDeliveryUrl,
+} from '../lib/cloudinary';
 
 const router = Router();
+router.use(requireAuth, requireActiveMember);
 
 async function getMemberContext(userId: string) {
   const sb = getAdminClient();
   const { data: profile, error } = await sb
     .from('profiles')
-    .select('id, full_name, photo_url, community_id, start_weight_lb, current_weight_lb, community:communities(*)')
+    .select(
+      'id, full_name, photo_url, photo_public_id, community_id, start_weight_lb, current_weight_lb, community_guidelines_accepted_at, community_guidelines_version, community:communities(*)'
+    )
     .eq('id', userId)
     .single();
   if (error || !profile?.community_id) {
     throw new Error('Community not assigned. Finish profile setup.');
   }
   return profile;
+}
+
+function assertGuidelinesAccepted(profile: {
+  community_guidelines_accepted_at: string | null;
+  community_guidelines_version: string | null;
+}) {
+  if (
+    !profile.community_guidelines_accepted_at ||
+    profile.community_guidelines_version !== COMMUNITY_GUIDELINES_VERSION
+  ) {
+    throw Object.assign(
+      new Error('Accept the Community Guidelines before posting or commenting.'),
+      { status: 403, code: 'GUIDELINES_REQUIRED' }
+    );
+  }
 }
 
 async function assertPostInCommunity(postId: string, communityId: string) {
@@ -33,32 +60,90 @@ async function assertPostInCommunity(postId: string, communityId: string) {
   if (post.community_id !== communityId) {
     throw Object.assign(new Error('Post is not in your community'), { status: 403 });
   }
+  if (post.removed_at) {
+    throw Object.assign(new Error('Post not found'), { status: 404 });
+  }
   return post;
 }
 
-router.get('/feed', requireAuth, async (req, res) => {
+async function hiddenSetFor(userId: string): Promise<Set<string>> {
+  const { data: hidden } = await getAdminClient()
+    .from('hidden_members')
+    .select('hidden_user_id')
+    .eq('user_id', userId);
+  return new Set((hidden || []).map((h) => h.hidden_user_id));
+}
+
+function mapMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const publicId = publicIdFromCloudinaryUrl(url);
+  if (!publicId) return url;
+  return signedDeliveryUrl(publicId, url) || url;
+}
+
+router.get('/guidelines-status', async (req, res) => {
+  try {
+    const profile = await getMemberContext(req.user!.id);
+    const accepted =
+      !!profile.community_guidelines_accepted_at &&
+      profile.community_guidelines_version === COMMUNITY_GUIDELINES_VERSION;
+    return res.json({
+      accepted,
+      version: COMMUNITY_GUIDELINES_VERSION,
+      accepted_at: profile.community_guidelines_accepted_at,
+    });
+  } catch (e: any) {
+    return res.status(e.status || 400).json({ error: e.message });
+  }
+});
+
+router.post('/accept-guidelines', async (req, res) => {
+  try {
+    await getMemberContext(req.user!.id);
+    const { data, error } = await getAdminClient()
+      .from('profiles')
+      .update({
+        community_guidelines_accepted_at: new Date().toISOString(),
+        community_guidelines_version: COMMUNITY_GUIDELINES_VERSION,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', req.user!.id)
+      .select('community_guidelines_accepted_at, community_guidelines_version')
+      .single();
+    if (error) return res.status(500).json({ error: error.message });
+    return res.json({
+      accepted: true,
+      version: data.community_guidelines_version,
+      accepted_at: data.community_guidelines_accepted_at,
+    });
+  } catch (e: any) {
+    return res.status(e.status || 400).json({ error: e.message });
+  }
+});
+
+router.get('/feed', async (req, res) => {
   try {
     const profile = await getMemberContext(req.user!.id);
     const sb = getAdminClient();
-
-    const { data: hidden } = await sb
-      .from('hidden_members')
-      .select('hidden_user_id')
-      .eq('user_id', req.user!.id);
-    const hiddenIds = (hidden || []).map((h) => h.hidden_user_id);
+    const hiddenIds = await hiddenSetFor(req.user!.id);
 
     const { data: posts, error } = await sb
       .from('community_posts')
       .select('*')
       .eq('community_id', profile.community_id)
       .order('created_at', { ascending: false })
-      .limit(80);
+      .limit(120);
     if (error) return res.status(500).json({ error: error.message });
 
-    const hiddenSet = new Set(hiddenIds);
-    // Hide admin-removed posts (removed_at from Day 3) + hidden members
+    const hiddenSet = hiddenIds;
+    // Hide admin-removed / rejected and blocked authors. Posts go live immediately.
     const list = (posts || [])
-      .filter((p: any) => !p.removed_at && !hiddenSet.has(p.author_id))
+      .filter((p: any) => {
+        if (p.removed_at) return false;
+        if (hiddenSet.has(p.author_id)) return false;
+        if ((p.moderation_status || 'approved') === 'rejected') return false;
+        return true;
+      })
       .slice(0, 50);
     const authorIds = [...new Set(list.map((p) => p.author_id))];
     const postIds = list.map((p) => p.id);
@@ -77,7 +162,7 @@ router.get('/feed', requireAuth, async (req, res) => {
         ? sb.from('post_likes').select('post_id').in('post_id', postIds)
         : Promise.resolve({ data: [] as any[] }),
       postIds.length
-        ? sb.from('post_comments').select('post_id').in('post_id', postIds)
+        ? sb.from('post_comments').select('post_id, author_id').in('post_id', postIds)
         : Promise.resolve({ data: [] as any[] }),
       postIds.length
         ? sb
@@ -102,6 +187,7 @@ router.get('/feed', requireAuth, async (req, res) => {
     }
     const commentCount = new Map<string, number>();
     for (const c of comments || []) {
+      if (hiddenSet.has(c.author_id)) continue;
       commentCount.set(c.post_id, (commentCount.get(c.post_id) || 0) + 1);
     }
     const likedSet = new Set((myLikes || []).map((l) => l.post_id));
@@ -109,6 +195,7 @@ router.get('/feed', requireAuth, async (req, res) => {
     const latestCommentByPost = new Map<string, any>();
     const commentAuthorIds = new Set<string>();
     for (const c of commentRows || []) {
+      if (hiddenSet.has(c.author_id)) continue;
       if (latestCommentByPost.has(c.post_id)) continue;
       latestCommentByPost.set(c.post_id, c);
       if (c.author_id) commentAuthorIds.add(c.author_id);
@@ -128,6 +215,9 @@ router.get('/feed', requireAuth, async (req, res) => {
       const ca = latest ? authorMap.get(latest.author_id) : null;
       return {
         ...p,
+        photo_urls: (p.photo_urls || []).map((u: string) => mapMediaUrl(u) || u),
+        before_url: mapMediaUrl(p.before_url),
+        after_url: mapMediaUrl(p.after_url),
         author_name: a?.full_name ?? null,
         author_photo_url: a?.photo_url ?? null,
         like_count: likeCount.get(p.id) || 0,
@@ -148,16 +238,21 @@ router.get('/feed', requireAuth, async (req, res) => {
       posts: enriched,
     });
   } catch (e: any) {
-    return res.status(e.status || 400).json({ error: e.message });
+    return res.status(e.status || 400).json({ error: e.message, code: e.code });
   }
 });
 
-router.post('/posts', requireAuth, async (req, res) => {
+router.post('/posts', async (req, res) => {
   try {
     const parsed = createPostSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
     const profile = await getMemberContext(req.user!.id);
+    assertGuidelinesAccepted(profile);
+
+    const filtered = filterUserText(parsed.data.body);
+    if (!filtered.ok) return res.status(400).json({ error: filtered.reason });
+
     const sb = getAdminClient();
     const input = parsed.data;
 
@@ -185,8 +280,6 @@ router.post('/posts', requireAuth, async (req, res) => {
       }
     }
 
-    // Only attach before/after when the client sent both URLs.
-    // Never auto-fill from progress_photos — that silently added old images to posts.
     const before_url = input.before_url ?? null;
     const after_url = input.after_url ?? null;
     const include_before_after = Boolean(
@@ -194,6 +287,7 @@ router.post('/posts', requireAuth, async (req, res) => {
     );
     const photo_urls = (input.photo_urls || []).slice(0, 3);
 
+    // Reactive moderation: posts (including images) go live now; staff remove on violation.
     const { data, error } = await sb
       .from('community_posts')
       .insert({
@@ -208,6 +302,7 @@ router.post('/posts', requireAuth, async (req, res) => {
         before_url: include_before_after ? before_url : null,
         after_url: include_before_after ? after_url : null,
         dose_label: input.include_dose ? dose_label : null,
+        moderation_status: 'approved',
       })
       .select('*')
       .single();
@@ -224,17 +319,18 @@ router.post('/posts', requireAuth, async (req, res) => {
       },
     });
   } catch (e: any) {
-    return res.status(e.status || 400).json({ error: e.message });
+    return res.status(e.status || 400).json({ error: e.message, code: e.code });
   }
 });
 
-router.delete('/posts/:id', requireAuth, async (req, res) => {
+router.delete('/posts/:id', async (req, res) => {
   try {
     const profile = await getMemberContext(req.user!.id);
     const post = await assertPostInCommunity(req.params.id, profile.community_id);
     if (post.author_id !== req.user!.id) {
       return res.status(403).json({ error: 'You can only delete your own posts' });
     }
+    await destroyPostMedia(post);
     const { error } = await getAdminClient()
       .from('community_posts')
       .delete()
@@ -247,10 +343,17 @@ router.delete('/posts/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/posts/:id/like', requireAuth, async (req, res) => {
+router.post('/posts/:id/like', async (req, res) => {
   try {
     const profile = await getMemberContext(req.user!.id);
-    await assertPostInCommunity(req.params.id, profile.community_id);
+    const post = await assertPostInCommunity(req.params.id, profile.community_id);
+    const hidden = await hiddenSetFor(req.user!.id);
+    if (hidden.has(post.author_id)) {
+      return res.status(403).json({ error: 'You blocked this member' });
+    }
+    if ((post.moderation_status || 'approved') === 'rejected' || post.removed_at) {
+      return res.status(404).json({ error: 'Post not found' });
+    }
     const { error } = await getAdminClient().from('post_likes').upsert(
       { post_id: req.params.id, user_id: req.user!.id },
       { onConflict: 'post_id,user_id', ignoreDuplicates: true }
@@ -262,7 +365,7 @@ router.post('/posts/:id/like', requireAuth, async (req, res) => {
   }
 });
 
-router.delete('/posts/:id/like', requireAuth, async (req, res) => {
+router.delete('/posts/:id/like', async (req, res) => {
   try {
     const profile = await getMemberContext(req.user!.id);
     await assertPostInCommunity(req.params.id, profile.community_id);
@@ -278,11 +381,15 @@ router.delete('/posts/:id/like', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/posts/:id/comments', requireAuth, async (req, res) => {
+router.get('/posts/:id/comments', async (req, res) => {
   try {
     const profile = await getMemberContext(req.user!.id);
-    await assertPostInCommunity(req.params.id, profile.community_id);
+    const post = await assertPostInCommunity(req.params.id, profile.community_id);
+    if ((post.moderation_status || 'approved') === 'rejected' || post.removed_at) {
+      return res.status(404).json({ error: 'Post not found' });
+    }
     const sb = getAdminClient();
+    const hidden = await hiddenSetFor(req.user!.id);
     const { data: comments, error } = await sb
       .from('post_comments')
       .select('*')
@@ -290,14 +397,15 @@ router.get('/posts/:id/comments', requireAuth, async (req, res) => {
       .order('created_at', { ascending: true });
     if (error) return res.status(500).json({ error: error.message });
 
-    const authorIds = [...new Set((comments || []).map((c) => c.author_id))];
+    const visible = (comments || []).filter((c) => !hidden.has(c.author_id));
+    const authorIds = [...new Set(visible.map((c) => c.author_id))];
     const { data: authors } = authorIds.length
       ? await sb.from('profiles').select('id, full_name, photo_url').in('id', authorIds)
       : { data: [] as any[] };
     const authorMap = new Map((authors || []).map((a) => [a.id, a]));
 
     return res.json({
-      comments: (comments || []).map((c) => {
+      comments: visible.map((c) => {
         const a = authorMap.get(c.author_id);
         return {
           ...c,
@@ -311,13 +419,25 @@ router.get('/posts/:id/comments', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/posts/:id/comments', requireAuth, async (req, res) => {
+router.post('/posts/:id/comments', async (req, res) => {
   try {
     const parsed = createCommentSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
     const profile = await getMemberContext(req.user!.id);
-    await assertPostInCommunity(req.params.id, profile.community_id);
+    assertGuidelinesAccepted(profile);
+
+    const filtered = filterUserText(parsed.data.body);
+    if (!filtered.ok) return res.status(400).json({ error: filtered.reason });
+
+    const post = await assertPostInCommunity(req.params.id, profile.community_id);
+    if ((post.moderation_status || 'approved') === 'rejected' || post.removed_at) {
+      return res.status(404).json({ error: 'Post not found' });
+    }
+    const hidden = await hiddenSetFor(req.user!.id);
+    if (hidden.has(post.author_id)) {
+      return res.status(403).json({ error: 'You blocked this member' });
+    }
 
     const { data, error } = await getAdminClient()
       .from('post_comments')
@@ -337,11 +457,11 @@ router.post('/posts/:id/comments', requireAuth, async (req, res) => {
       },
     });
   } catch (e: any) {
-    return res.status(e.status || 400).json({ error: e.message });
+    return res.status(e.status || 400).json({ error: e.message, code: e.code });
   }
 });
 
-router.delete('/comments/:id', requireAuth, async (req, res) => {
+router.delete('/comments/:id', async (req, res) => {
   try {
     const profile = await getMemberContext(req.user!.id);
     const sb = getAdminClient();
@@ -367,7 +487,7 @@ router.delete('/comments/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/posts/:id/report', requireAuth, async (req, res) => {
+router.post('/posts/:id/report', async (req, res) => {
   try {
     const parsed = reportPostSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
@@ -399,7 +519,8 @@ router.post('/posts/:id/report', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/hide-member', requireAuth, async (req, res) => {
+/** Full block: hide member's posts + comments from this user's feed (server-side). */
+router.post('/hide-member', async (req, res) => {
   try {
     const parsed = hideMemberSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });

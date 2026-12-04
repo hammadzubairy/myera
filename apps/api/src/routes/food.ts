@@ -4,13 +4,15 @@ import {
   createFoodLogSchema,
   updateFoodLogSchema,
   type FoodSearchResult,
-} from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+} from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
 import { env } from '../env';
 import { searchCommonFoods, suggestCommonFoods } from '../data/commonFoods';
 
 const router = Router();
+
+router.use(requireAuth, requireActiveMember);
 const DEFAULT_GOAL = 1600;
 
 function num(v: unknown): number {

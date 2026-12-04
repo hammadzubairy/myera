@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Dimensions,
   FlatList,
   Image,
+  Linking,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
@@ -22,21 +22,36 @@ import Svg, { Path } from 'react-native-svg';
 import { brand } from '../../src/assets/brand';
 import { Btn, Muted, Screen } from '../../src/components/ui';
 import { colors, fonts } from '../../src/theme';
+import { api } from '../../src/lib/api';
+import {
+  PRIVACY_URL,
+  PRIVACY_VERSION,
+  TERMS_URL,
+  TERMS_VERSION,
+} from '../../src/lib/legalVersions';
 import { completeOAuthRedirect } from '../../src/lib/oauth';
+import { notify } from '../../src/lib/notify';
 import { supabase, supabaseConfigured } from '../../src/lib/supabase';
 
 WebBrowser.maybeCompleteAuthSession();
 
 const HERO_SLIDES = [brand.welcome, brand.after1, brand.before1, brand.after2] as const;
-const HERO_BASE_HEIGHT = 340;
+const HERO_BASE_HEIGHT = 372;
 
 export default function WelcomeScreen() {
   const [busy, setBusy] = useState<'apple' | 'google' | null>(null);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [slide, setSlide] = useState(0);
   const listRef = useRef<FlatList<(typeof HERO_SLIDES)[number]>>(null);
   const insets = useSafeAreaInsets();
   const width = Dimensions.get('window').width;
   const heroHeight = HERO_BASE_HEIGHT + Math.max(0, insets.top);
+
+  function requireAgeConfirmed() {
+    if (ageConfirmed) return true;
+    notify('Confirm eligibility', 'You must be 18 or older and live in the United States.');
+    return false;
+  }
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -50,18 +65,27 @@ export default function WelcomeScreen() {
   }, []);
 
   async function afterAuth() {
+    try {
+      await api.acceptLegal({
+        terms_version: TERMS_VERSION,
+        privacy_version: PRIVACY_VERSION,
+      });
+    } catch (e) {
+      console.warn('[auth] accept-legal', e);
+    }
     router.replace('/');
   }
 
   async function signInWithApple() {
+    if (!requireAgeConfirmed()) return;
     if (!supabaseConfigured) {
-      Alert.alert('Configure Supabase', 'Set EXPO_PUBLIC_SUPABASE_URL and ANON_KEY in .env');
+      notify('Configure Supabase', 'Set EXPO_PUBLIC_SUPABASE_URL and ANON_KEY in .env');
       return;
     }
     try {
       setBusy('apple');
       if (Platform.OS !== 'ios') {
-        Alert.alert('Apple Sign-In', 'Available on iOS devices. Use email or Google on this platform.');
+        notify('Apple Sign-In', 'Available on iOS devices. Use email or Google on this platform.');
         return;
       }
       const credential = await AppleAuthentication.signInAsync({
@@ -79,7 +103,7 @@ export default function WelcomeScreen() {
       await afterAuth();
     } catch (e: any) {
       if (e?.code !== 'ERR_REQUEST_CANCELED') {
-        Alert.alert('Apple sign-in failed', e.message || String(e));
+        notify('Apple sign-in failed', e.message || String(e));
       }
     } finally {
       setBusy(null);
@@ -87,8 +111,9 @@ export default function WelcomeScreen() {
   }
 
   async function signInWithGoogle() {
+    if (!requireAgeConfirmed()) return;
     if (!supabaseConfigured) {
-      Alert.alert('Configure Supabase', 'Set EXPO_PUBLIC_SUPABASE_URL and ANON_KEY in .env');
+      notify('Configure Supabase', 'Set EXPO_PUBLIC_SUPABASE_URL and ANON_KEY in .env');
       return;
     }
     try {
@@ -129,13 +154,13 @@ export default function WelcomeScreen() {
     } catch (e: any) {
       const msg = e?.message || String(e);
       if (/provider is not enabled|unsupported provider/i.test(msg)) {
-        Alert.alert(
+        notify(
           'Google sign-in needs a dashboard setup',
           'In Supabase, open Authentication → Providers → Google, turn it on, and paste the Google OAuth client ID and secret. Then add redirect URL myera://auth/callback (and your web address, if you use the browser).'
         );
         return;
       }
-      Alert.alert('Google sign-in failed', msg);
+      notify('Google sign-in failed', msg);
     } finally {
       setBusy(null);
     }
@@ -169,20 +194,32 @@ export default function WelcomeScreen() {
               index,
             })}
             renderItem={({ item }) => (
-              <View style={{ width, height: heroHeight }}>
+              <View style={{ width, height: heroHeight, overflow: 'hidden' }}>
                 <Image source={item} style={styles.heroImg} resizeMode="cover" />
               </View>
             )}
           />
           <LinearGradient
-            colors={[colors.background, 'rgba(15,61,70,0.45)', 'transparent']}
-            locations={[0, 0.35, 0.7]}
-            style={[styles.topFade, { height: Math.max(72, insets.top + 48) }]}
+            colors={[
+              colors.background,
+              colors.background,
+              'rgba(15,61,70,0.65)',
+              'rgba(15,61,70,0.25)',
+              'transparent',
+            ]}
+            locations={[0, 0.15, 0.4, 0.65, 0.95]}
+            style={styles.topFade}
             pointerEvents="none"
           />
           <LinearGradient
-            colors={['transparent', 'rgba(15,61,70,0.25)', colors.background]}
-            locations={[0.55, 0.82, 1]}
+            colors={[
+              'transparent',
+              'rgba(15,61,70,0.25)',
+              'rgba(15,61,70,0.65)',
+              colors.background,
+              colors.background,
+            ]}
+            locations={[0.05, 0.35, 0.6, 0.85, 1]}
             style={styles.bottomFade}
             pointerEvents="none"
           />
@@ -194,8 +231,6 @@ export default function WelcomeScreen() {
         </View>
 
         <SafeAreaView style={styles.safe} edges={['bottom']}>
-          <View style={styles.midSpacer} />
-
           <View style={styles.brandBlock}>
             <Image source={brand.logo} style={styles.logo} resizeMode="contain" />
             <Text style={styles.tagline}>
@@ -205,13 +240,29 @@ export default function WelcomeScreen() {
 
           <View style={styles.stack}>
             <Pressable
-              style={[styles.socialBtn, styles.appleBtn]}
-              onPress={signInWithApple}
-              disabled={busy === 'apple'}
+              style={styles.checkRow}
+              onPress={() => setAgeConfirmed((v) => !v)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: ageConfirmed }}
             >
-              <AppleGlyph />
-              <Text style={styles.appleText}>Continue with Apple</Text>
+              <View style={[styles.checkbox, ageConfirmed && styles.checkboxOn]}>
+                {ageConfirmed ? <Text style={styles.checkMark}>✓</Text> : null}
+              </View>
+              <Text style={styles.checkLabel}>
+                I am 18 or older and live in the United States
+              </Text>
             </Pressable>
+
+            {Platform.OS === 'ios' ? (
+              <Pressable
+                style={[styles.socialBtn, styles.appleBtn]}
+                onPress={signInWithApple}
+                disabled={busy === 'apple'}
+              >
+                <AppleGlyph />
+                <Text style={styles.appleText}>Continue with Apple</Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               style={[styles.socialBtn, styles.googleBtn]}
@@ -235,6 +286,18 @@ export default function WelcomeScreen() {
                 New here? <Text style={styles.link}>Create an account</Text>
               </Muted>
             </Pressable>
+
+            <Text style={styles.legal}>
+              By continuing, you agree to our{' '}
+              <Text style={styles.legalLink} onPress={() => Linking.openURL(TERMS_URL)}>
+                Terms
+              </Text>{' '}
+              and{' '}
+              <Text style={styles.legalLink} onPress={() => Linking.openURL(PRIVACY_URL)}>
+                Privacy Policy
+              </Text>
+              .
+            </Text>
           </View>
         </SafeAreaView>
       </View>
@@ -275,32 +338,38 @@ function GoogleGlyph() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safe: { flex: 1, paddingBottom: 14 },
+  safe: { flex: 1, justifyContent: 'flex-end', paddingBottom: 8 },
   heroWrap: {
     width: '100%',
     overflow: 'hidden',
     backgroundColor: colors.background,
+    marginBottom: -28,
   },
   heroImg: {
     width: '100%',
-    height: '100%',
+    height: '112%',
+    transform: [{ translateY: 24 }],
   },
   topFade: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
+    height: 260,
+    zIndex: 2,
   },
   bottomFade: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    height: 120,
+    height: 260,
+    zIndex: 2,
   },
   dots: {
     position: 'absolute',
-    bottom: 18,
+    bottom: 28,
+    zIndex: 3,
     left: 0,
     right: 0,
     flexDirection: 'row',
@@ -317,11 +386,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.onBg,
     width: 16,
   },
-  midSpacer: { flex: 1, minHeight: 12 },
   brandBlock: {
     alignItems: 'center',
     paddingHorizontal: 24,
-    marginBottom: 18,
+    marginBottom: 12,
+    zIndex: 1,
   },
   logo: {
     width: 150,
@@ -338,6 +407,26 @@ const styles = StyleSheet.create({
     maxWidth: 300,
   },
   stack: { gap: 10, paddingHorizontal: 22 },
+  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 2 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: colors.onBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  checkboxOn: { backgroundColor: colors.onBg },
+  checkMark: { color: colors.background, fontSize: 14, fontWeight: '700', lineHeight: 16 },
+  checkLabel: {
+    flex: 1,
+    color: colors.onBg,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    lineHeight: 19,
+  },
   socialBtn: {
     minHeight: 50,
     borderRadius: 14,
@@ -370,4 +459,20 @@ const styles = StyleSheet.create({
   or: { fontFamily: fonts.sub, color: colors.onBgMuted, fontSize: 13, fontWeight: '400' },
   footer: { alignItems: 'center', paddingVertical: 8 },
   link: { color: colors.onBg, fontFamily: fonts.body, fontWeight: '700' },
+  legal: {
+    textAlign: 'center',
+    color: colors.onBgMuted,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    lineHeight: 18,
+    paddingHorizontal: 8,
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  legalLink: {
+    color: colors.onBg,
+    fontFamily: fonts.body,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
 });

@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -22,6 +22,7 @@ import {
   cancelEditImageSession,
   completeEditImageSession,
 } from '../src/lib/editImageSession';
+import { goBackOr } from '../src/lib/nav';
 import { notify } from '../src/lib/notify';
 import { colors, fonts } from '../src/theme';
 
@@ -142,8 +143,7 @@ export default function EditImageScreen() {
   function goBack(result: null | { uri: string; base64: string | null; mimeType: string | null }) {
     if (result) completeEditImageSession(result);
     else cancelEditImageSession();
-    if (router.canGoBack()) router.back();
-    else router.replace('/add-progress-photo');
+    goBackOr('/add-progress-photo');
   }
 
   async function applyCrop() {

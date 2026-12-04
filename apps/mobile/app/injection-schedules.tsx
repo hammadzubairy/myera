@@ -1,7 +1,9 @@
 import React, { useCallback, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { TimeField } from '../src/components/DateTimeFields';
 import { Btn, Card, Chip, Field, Muted, Screen, ScreenHeader, Switch } from '../src/components/ui';
 import { api } from '../src/lib/api';
 import { notify } from '../src/lib/notify';
@@ -110,7 +112,7 @@ export default function InjectionSchedulesScreen() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <ScreenHeader title="Injection days" onBack={() => router.back()} />
+            <ScreenHeader title="Shot Days" onBack={() => goBackOr('/(tabs)/me')} />
             <Muted style={{ marginBottom: 14 }}>
               Choose the day or days you inject each product. We remind you every week on those days.
             </Muted>
@@ -127,18 +129,27 @@ export default function InjectionSchedulesScreen() {
                 <View>
                   <Text style={styles.label}>Day(s) of the week</Text>
                   <View style={styles.days}>
+                    <Chip
+                      label="Entire week"
+                      selected={draft.weekdays.length === 7}
+                      onPress={() =>
+                        setDraft({
+                          ...draft,
+                          weekdays:
+                            draft.weekdays.length === 7 ? [] : [0, 1, 2, 3, 4, 5, 6],
+                        })
+                      }
+                    />
                     {WEEKDAY_SHORT.map((d, i) => (
                       <Chip key={d} label={d} selected={draft.weekdays.includes(i)} onPress={() => toggleDay(i)} />
                     ))}
                   </View>
                 </View>
-                <Field
-                  label="Time (optional, 24-hour)"
+                <TimeField
+                  label="Time (optional)"
                   value={draft.time}
-                  onChangeText={(t) => setDraft({ ...draft, time: t })}
-                  placeholder="09:00"
-                  keyboardType="numbers-and-punctuation"
-                  maxLength={5}
+                  onChange={(t) => setDraft({ ...draft, time: t })}
+                  optional
                 />
                 <View style={styles.switchRow}>
                   <Text style={styles.onBgTitle}>Reminder on</Text>
@@ -181,7 +192,7 @@ export default function InjectionSchedulesScreen() {
                 ))}
                 {loaded && !schedules.length ? (
                   <Card>
-                    <Text style={styles.rowTitle}>No injection days yet</Text>
+                    <Text style={styles.rowTitle}>No shot days yet</Text>
                     <Text style={styles.rowSub}>Add a product to start getting weekly reminders.</Text>
                   </Card>
                 ) : null}

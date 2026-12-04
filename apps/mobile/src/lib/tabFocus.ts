@@ -1,5 +1,3 @@
-import { InteractionManager } from 'react-native';
-
 const STALE_MS = 30_000;
 const lastFetchAt = new Map<string, number>();
 
@@ -17,16 +15,18 @@ export function runTabFocusLoad(
     return () => undefined;
   }
 
-  const task = InteractionManager.runAfterInteractions(() => {
-    lastFetchAt.set(key, Date.now());
-    void load();
-  });
-
-  return () => {
-    task.cancel();
-  };
+  // Load immediately. Deferred InteractionManager tasks get cancelled by Expo
+  // Router useFocusEffect cleanup before they run on RN 0.86.
+  lastFetchAt.set(key, Date.now());
+  void load();
+  return () => undefined;
 }
 
 export function markTabFetched(key: string) {
   lastFetchAt.set(key, Date.now());
+}
+
+/** Clear stale cache so the next focus load refetches immediately. */
+export function invalidateTab(key: string) {
+  lastFetchAt.delete(key);
 }

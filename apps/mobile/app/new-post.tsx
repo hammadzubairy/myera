@@ -11,16 +11,20 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn, Card, Screen, Switch } from '../src/components/ui';
 import { api, uploadImage } from '../src/lib/api';
 import { pickFromLibrary, type PickedImage } from '../src/lib/photos';
 import { useAuth } from '../src/lib/auth';
-import { notify } from '../src/lib/notify';
+import { confirmAsync, notify } from '../src/lib/notify';
 import { colors, fonts, radii } from '../src/theme';
 
 const MAX_PHOTOS = 3;
+
+const GUIDELINES_SUMMARY =
+  'Community rules: be kind; no harassment or body-shaming; no nudity/sexual content; no medical dosing advice to others; no buying, selling, or sourcing medication; no spam. Posts appear for your community right away. Staff may remove content that breaks the rules.';
 
 function formatShortDate(iso: string | null | undefined) {
   if (!iso) return '—';
@@ -144,6 +148,28 @@ export default function NewPostScreen() {
     setPhotos((prev) => prev.filter((p) => p.uri !== uri));
   }
 
+  async function ensureGuidelinesAccepted(): Promise<boolean> {
+    try {
+      const status = await api.getGuidelinesStatus();
+      if (status.accepted) return true;
+    } catch {
+      /* fall through to prompt */
+    }
+    const ok = await confirmAsync(
+      'Community Guidelines',
+      `${GUIDELINES_SUMMARY}\n\nDo you accept these guidelines?`,
+      'I accept'
+    );
+    if (!ok) return false;
+    try {
+      await api.acceptGuidelines();
+      return true;
+    } catch (e: any) {
+      notify('Could not save acceptance', e.message || String(e));
+      return false;
+    }
+  }
+
   async function post() {
     if (!body.trim()) return notify('Post', 'Write something to share.');
     if (includeBeforeAfter && (!baBeforeUrl || !baAfterUrl)) {
@@ -154,12 +180,14 @@ export default function NewPostScreen() {
     }
     try {
       setLoading(true);
+      const accepted = await ensureGuidelinesAccepted();
+      if (!accepted) return;
       const photo_urls: string[] = [];
       for (const photo of photos.slice(0, MAX_PHOTOS)) {
         const up = await uploadImage(photo.uri, 'myera/posts', photo.base64, photo.mimeType);
         photo_urls.push(up.url);
       }
-      await api.createPost({
+      const { post: created } = await api.createPost({
         body: body.trim(),
         photo_urls,
         include_weight_change: includeWeight,
@@ -170,7 +198,13 @@ export default function NewPostScreen() {
       });
       router.replace('/(tabs)/community');
     } catch (e: any) {
-      notify('Could not post', e.message || String(e));
+      const msg = e.message || String(e);
+      if (/guidelines/i.test(msg)) {
+        const accepted = await ensureGuidelinesAccepted();
+        if (accepted) notify('Try again', 'Guidelines accepted — tap Post once more.');
+      } else {
+        notify('Could not post', msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -186,7 +220,7 @@ export default function NewPostScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.top}>
-            <Pressable onPress={() => router.back()} hitSlop={8}>
+            <Pressable onPress={() => goBackOr('/(tabs)/community')} hitSlop={8}>
               <Text style={styles.cancel}>Cancel</Text>
             </Pressable>
             <Text style={styles.title}>New post</Text>

@@ -1,9 +1,11 @@
 import { Router } from 'express';
-import { notificationPrefsSchema, pushTokenSchema } from '@myera/shared';
-import { requireAuth } from '../middleware/auth';
+import { notificationPrefsSchema, pushTokenSchema } from '../shared';
+import { requireAuth, requireActiveMember } from '../middleware/auth';
 import { getAdminClient } from '../supabase';
 
 const router = Router();
+
+router.use(requireAuth, requireActiveMember);
 
 router.post('/token', requireAuth, async (req, res) => {
   const parsed = pushTokenSchema.safeParse(req.body);

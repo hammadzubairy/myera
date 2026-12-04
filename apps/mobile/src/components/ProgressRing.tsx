@@ -73,6 +73,6 @@ export function ProgressRing({
 
 const styles = StyleSheet.create({
   center: { position: 'absolute', alignItems: 'center' },
-  num: { fontFamily: fonts.body, fontWeight: '700', fontSize: 36 },
+  num: { fontFamily: fonts.displaySemiBold, fontWeight: '600', fontSize: 36 },
   label: { fontFamily: fonts.body, fontSize: 14 },
 });

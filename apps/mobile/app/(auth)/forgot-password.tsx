@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { goBackOr } from '../../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn, Field, IconBtn, Muted, Screen, Title } from '../../src/components/ui';
 import { KeyboardFormScroll } from '../../src/components/KeyboardFormScroll';
 import { colors } from '../../src/theme';
 import { supabase } from '../../src/lib/supabase';
+import { friendlyAuthMessage } from '../../src/lib/authErrors';
 import { notify } from '../../src/lib/notify';
 
 export default function ForgotPasswordScreen() {
@@ -18,9 +20,9 @@ export default function ForgotPasswordScreen() {
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
       if (error) throw error;
       notify('Check your email', 'We sent a password reset link if that account exists.');
-      router.back();
+      goBackOr('/(auth)/welcome');
     } catch (e: any) {
-      notify('Reset failed', e.message || String(e));
+      notify('Reset failed', friendlyAuthMessage(e));
     } finally {
       setLoading(false);
     }
@@ -31,11 +33,11 @@ export default function ForgotPasswordScreen() {
       <SafeAreaView style={styles.safe}>
         <KeyboardFormScroll contentContainerStyle={styles.scroll}>
           <View style={styles.top}>
-            <IconBtn onPress={() => router.back()}>
+            <IconBtn onPress={() => goBackOr('/(auth)/welcome')}>
               <Text style={styles.back}>‹</Text>
             </IconBtn>
-            <Title>Reset password</Title>
-            <View style={{ width: 36 }} />
+            <Title style={styles.title}>Reset password</Title>
+            <View style={styles.topSpacer} />
           </View>
           <Muted style={styles.subtitle}>
             Enter your email and we will send a reset link.
@@ -67,7 +69,9 @@ const styles = StyleSheet.create({
     marginBottom: 18,
     marginTop: 6,
   },
-  back: { fontSize: 28, color: colors.onBg, lineHeight: 30, marginTop: -2 },
+  back: { fontSize: 28, color: colors.pine, lineHeight: 30, marginTop: -2 },
+  title: { flex: 1, textAlign: 'center' },
+  topSpacer: { width: 36, height: 36 },
   subtitle: { marginBottom: 20 },
   form: { gap: 14 },
 });

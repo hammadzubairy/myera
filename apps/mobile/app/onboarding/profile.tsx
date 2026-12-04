@@ -13,7 +13,7 @@ import {
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { CommunitySlug, Gender, Units } from '@myera/shared';
-import { cmToIn, kgToLb } from '@myera/shared';
+import { cmToIn, communityForGender, kgToLb } from '@myera/shared';
 import { colors, fonts } from '../../src/theme';
 import { KeyboardFormScroll } from '../../src/components/KeyboardFormScroll';
 import { api, uploadImage } from '../../src/lib/api';
@@ -43,8 +43,9 @@ function parseWeight(input: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function unitsFrom(heightUnit: HeightUnit, weightUnit: WeightUnit): Units {
-  return heightUnit === 'cm' || weightUnit === 'kg' ? 'kg_cm' : 'lb_in';
+/** Profile display preference follows weight unit only so height/weight toggles stay independent. */
+function unitsFromWeight(weightUnit: WeightUnit): Units {
+  return weightUnit === 'kg' ? 'kg_cm' : 'lb_in';
 }
 
 function UnitDropdown<T extends string>({
@@ -136,7 +137,7 @@ function CardField({
 }
 
 export default function ProfileSetupScreen() {
-  const { applyProfile, user } = useAuth();
+  const { applyProfile, user, signOut } = useAuth();
   const email = user?.email ?? '';
   const [fullName, setFullName] = useState('');
   const [heightUnit, setHeightUnit] = useState<HeightUnit>('ft_in');
@@ -147,27 +148,30 @@ export default function ProfileSetupScreen() {
   const [heightTotalIn, setHeightTotalIn] = useState('');
   const [weight, setWeight] = useState('');
   const [goal, setGoal] = useState('');
-  const [gender] = useState<Gender>('woman');
-  const [community] = useState<CommunitySlug>('women');
+  const [gender, setGender] = useState<Gender | null>(null);
+  const [community, setCommunity] = useState<CommunitySlug | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photo64, setPhoto64] = useState<string | null>(null);
   const [photoMime, setPhotoMime] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Disclaimer first (4.12 / 14.1 / 14.2), then profile form. */
+  const [phase, setPhase] = useState<'disclaimer' | 'profile'>('disclaimer');
 
-  const units = unitsFrom(heightUnit, weightUnit);
+  const units = unitsFromWeight(weightUnit);
   const wUnit = weightUnit;
 
   function pickHeightUnit(next: HeightUnit) {
     setHeightUnit(next);
-    if (next === 'cm') setWeightUnit('kg');
-    else setWeightUnit('lb');
   }
 
   function pickWeightUnit(next: WeightUnit) {
     setWeightUnit(next);
-    if (next === 'kg') setHeightUnit('cm');
-    else if (heightUnit === 'cm') setHeightUnit('ft_in');
+  }
+
+  function pickGender(next: 'woman' | 'man') {
+    setGender(next);
+    setCommunity(communityForGender(next));
   }
 
   async function pickPhoto() {
@@ -217,6 +221,11 @@ export default function ProfileSetupScreen() {
     if (!fullName.trim()) {
       setError('Enter your full name.');
       notify('Missing name', 'Enter your full name.');
+      return;
+    }
+    if (!gender || !community) {
+      setError('Select male or female so we can show the right community.');
+      notify('Gender', 'Select male or female so we can show the right community.');
       return;
     }
     if (height_in == null || height_in < 36 || height_in > 96) {
@@ -284,6 +293,54 @@ export default function ProfileSetupScreen() {
     }
   }
 
+  if (phase === 'disclaimer') {
+    return (
+      <View style={styles.screen}>
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+          <View style={[styles.scroll, { flex: 1, justifyContent: 'space-between' }]}>
+            <View>
+              <View style={styles.top}>
+                <Pressable
+                  onPress={async () => {
+                    try {
+                      await signOut();
+                    } catch {
+                      /* leave */
+                    }
+                    router.replace('/(auth)/welcome');
+                  }}
+                  style={styles.backBtn}
+                  accessibilityLabel="Back"
+                >
+                  <Text style={styles.backChev}>‹</Text>
+                </Pressable>
+                <Text style={styles.step}>Step 2 of 3</Text>
+                <View style={styles.backBtnGhost} />
+              </View>
+              <Text style={styles.h1}>Before you continue</Text>
+              <Text style={styles.body}>
+                My Era Rx is a personal tracking tool. It is not a medical device and does not
+                diagnose, treat, cure, or prevent any medical condition. Always consult your
+                healthcare provider. If this is an emergency, call 911.
+              </Text>
+              <Text style={[styles.body, { marginTop: 12 }]}>
+                Reminder schedules and dose logs are for your own records only — follow the
+                instructions your clinician prescribed.
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setPhase('profile')}
+              style={styles.cta}
+              accessibilityLabel="I understand, continue"
+            >
+              <Text style={styles.ctaText}>I understand — continue</Text>
+            </Pressable>
+          </View>
+        </SafeAreaView>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.screen}>
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
@@ -293,13 +350,13 @@ export default function ProfileSetupScreen() {
         >
             <View style={styles.top}>
               <Pressable
-                onPress={() => router.back()}
+                onPress={() => setPhase('disclaimer')}
                 style={styles.backBtn}
                 accessibilityLabel="Back"
               >
                 <Text style={styles.backChev}>‹</Text>
               </Pressable>
-              <Text style={styles.step}>Step 2 of 2</Text>
+              <Text style={styles.step}>Step 3 of 3</Text>
               <View style={styles.backBtnGhost} />
             </View>
 
@@ -343,6 +400,37 @@ export default function ProfileSetupScreen() {
                 selectTextOnFocus={false}
                 accessibilityLabel="Email"
               />
+
+              <View style={styles.genderBlock}>
+                <Text style={styles.cardLabel}>Gender</Text>
+                <Text style={styles.genderHint}>
+                  Chooses your community feed (women or men).
+                </Text>
+                <View style={styles.genderRow}>
+                  <Pressable
+                    style={[styles.genderChip, gender === 'woman' && styles.genderChipOn]}
+                    onPress={() => pickGender('woman')}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: gender === 'woman' }}
+                    accessibilityLabel="Female"
+                  >
+                    <Text style={[styles.genderChipText, gender === 'woman' && styles.genderChipTextOn]}>
+                      Female
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.genderChip, gender === 'man' && styles.genderChipOn]}
+                    onPress={() => pickGender('man')}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: gender === 'man' }}
+                    accessibilityLabel="Male"
+                  >
+                    <Text style={[styles.genderChipText, gender === 'man' && styles.genderChipTextOn]}>
+                      Male
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
 
               {heightUnit === 'ft_in' ? (
                 <View style={styles.twoCol}>
@@ -495,9 +583,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   h1: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displayMedium,
     fontSize: 36,
-    fontWeight: '700',
+    fontWeight: '500',
     color: colors.onBg,
     letterSpacing: -0.6,
     lineHeight: 40,
@@ -547,6 +635,43 @@ const styles = StyleSheet.create({
   form: { gap: 16, paddingBottom: 8 },
   twoCol: { flexDirection: 'row', gap: 14 },
   col: { flex: 1 },
+  genderBlock: {
+    backgroundColor: colors.setupSurface,
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 16,
+    gap: 10,
+  },
+  genderHint: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.setupLabel,
+    marginTop: -4,
+  },
+  genderRow: { flexDirection: 'row', gap: 10 },
+  genderChip: {
+    flex: 1,
+    height: 48,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 61, 70, 0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(18, 33, 28, 0.14)',
+  },
+  genderChipOn: {
+    backgroundColor: colors.setupBg,
+    borderColor: 'transparent',
+  },
+  genderChipText: {
+    fontFamily: fonts.body,
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.setupInk,
+  },
+  genderChipTextOn: { color: colors.onBg },
   cardField: {
     backgroundColor: colors.setupSurface,
     borderRadius: 18,
@@ -645,9 +770,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   ctaText: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.onBeige,
   },
   error: {

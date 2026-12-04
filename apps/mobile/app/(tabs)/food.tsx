@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -14,11 +14,12 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { MealType } from '@myera/shared';
 import { Screen } from '../../src/components/ui';
+import { LoadRetry } from '../../src/components/LoadRetry';
 import { CalorieRing } from '../../src/components/CalorieRing';
 import { api } from '../../src/lib/api';
-import { notify } from '../../src/lib/notify';
+import { confirmAsync, notify } from '../../src/lib/notify';
 import { decodeHtmlEntities } from '../../src/lib/text';
-import { runTabFocusLoad } from '../../src/lib/tabFocus';
+import { invalidateTab, runTabFocusLoad } from '../../src/lib/tabFocus';
 import { fluidEase } from '../../src/components/motion';
 import { colors, fonts } from '../../src/theme';
 
@@ -32,22 +33,28 @@ const MEALS: { key: MealType; label: string }[] = [
 export default function FoodScreen() {
   const [day, setDay] = useState<any>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [editItem, setEditItem] = useState<any | null>(null);
+  const [editServings, setEditServings] = useState(1);
+  const [savingEdit, setSavingEdit] = useState(false);
   const date = new Date().toISOString().slice(0, 10);
   const dayRef = useRef(day);
   dayRef.current = day;
 
   const load = useCallback(async () => {
     try {
+      setLoadError(false);
       const r = await api.getFoodDay(date);
       setDay(r.day);
     } catch (e) {
       console.warn(e);
+      setLoadError(true);
     }
   }, [date]);
 
   useFocusEffect(
     useCallback(() => {
-      return runTabFocusLoad('food', !!dayRef.current, load);
+      return runTabFocusLoad('food', !!dayRef.current, load, { force: !dayRef.current });
     }, [load])
   );
 
@@ -67,21 +74,17 @@ export default function FoodScreen() {
   async function removeLog(id: string) {
     try {
       await api.deleteFoodLog(id);
+      invalidateTab('food');
+      invalidateTab('today');
       await load();
     } catch (e: any) {
       notify('Could not remove', e.message || String(e));
     }
   }
 
-  function confirmRemove(id: string, name: string) {
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm(`Remove ${name}?`)) removeLog(id);
-      return;
-    }
-    Alert.alert('Remove food', `Remove ${name}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => removeLog(id) },
-    ]);
+  async function confirmRemove(id: string, name: string) {
+    const ok = await confirmAsync('Remove food', `Remove ${name}?`, 'Remove', true);
+    if (ok) removeLog(id);
   }
 
   function openAdd(meal: MealType) {
@@ -89,6 +92,46 @@ export default function FoodScreen() {
       pathname: '/food-search',
       params: { meal, date },
     });
+  }
+
+  function openEdit(item: any) {
+    setEditItem(item);
+    setEditServings(Number(item.servings) || 1);
+  }
+
+  async function saveEdit() {
+    if (!editItem) return;
+    const qty = Math.max(0.5, editServings);
+    const per = Number(editItem.servings) || 1;
+    const scale = qty / per;
+    try {
+      setSavingEdit(true);
+      await api.updateFoodLog(editItem.id, {
+        servings: qty,
+        calories: Math.round(Number(editItem.calories) * scale),
+        protein_g: Math.round(Number(editItem.protein_g || 0) * scale * 10) / 10,
+        carbs_g: Math.round(Number(editItem.carbs_g || 0) * scale * 10) / 10,
+        fat_g: Math.round(Number(editItem.fat_g || 0) * scale * 10) / 10,
+      });
+      invalidateTab('food');
+      invalidateTab('today');
+      setEditItem(null);
+      await load();
+    } catch (e: any) {
+      notify('Could not update', e.message || String(e));
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  if (loadError && !day) {
+    return (
+      <Screen style={{ backgroundColor: colors.todayBg }}>
+        <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+          <LoadRetry onRetry={load} />
+        </SafeAreaView>
+      </Screen>
+    );
   }
 
   return (
@@ -136,38 +179,115 @@ export default function FoodScreen() {
             const mealCal = Math.round(items.reduce((s, i) => s + Number(i.calories), 0));
             return (
               <View key={meal.key} style={styles.mealCard}>
-                <Pressable
-                  style={styles.mealHeader}
-                  onPress={() => openAdd(meal.key)}
-                  accessibilityLabel={`Add food to ${meal.label}`}
-                >
-                  <Text style={styles.mealTitle}>{meal.label}</Text>
-                  <Text style={styles.mealCal}>{mealCal} kcal</Text>
-                </Pressable>
-                {items.map((item, index) => (
+                <View style={styles.mealHeader}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.mealTitle}>{meal.label}</Text>
+                    <Text style={styles.mealCal}>{mealCal} kcal</Text>
+                  </View>
                   <Pressable
-                    key={item.id}
-                    style={[styles.itemRow, index > 0 && styles.itemRowBorder]}
-                    onLongPress={() =>
-                      confirmRemove(item.id, decodeHtmlEntities(item.food_name))
-                    }
+                    style={styles.addBtn}
+                    onPress={() => openAdd(meal.key)}
+                    accessibilityLabel={`Add food to ${meal.label}`}
+                    hitSlop={8}
                   >
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={styles.itemName}>
-                        {decodeHtmlEntities(item.food_name)}
-                      </Text>
-                      <Text style={styles.itemMeta}>
-                        {item.servings} × {item.serving_label}
-                      </Text>
-                    </View>
-                    <Text style={styles.itemCal}>{Math.round(Number(item.calories))}</Text>
+                    <Text style={styles.addBtnText}>+ Add</Text>
                   </Pressable>
-                ))}
+                </View>
+                {items.length === 0 ? (
+                  <Pressable
+                    style={styles.emptyAdd}
+                    onPress={() => openAdd(meal.key)}
+                    accessibilityLabel={`Add food to ${meal.label}`}
+                  >
+                    <Text style={styles.emptyAddText}>Add food</Text>
+                  </Pressable>
+                ) : (
+                  items.map((item, index) => (
+                    <View
+                      key={item.id}
+                      style={[styles.itemRow, index > 0 && styles.itemRowBorder]}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.itemName}>
+                          {decodeHtmlEntities(item.food_name)}
+                        </Text>
+                        <Text style={styles.itemMeta}>
+                          {item.servings} × {item.serving_label}
+                        </Text>
+                        <View style={styles.itemActions}>
+                          <Pressable
+                            onPress={() => openEdit(item)}
+                            hitSlop={8}
+                            accessibilityLabel={`Edit ${item.food_name}`}
+                          >
+                            <Text style={styles.actionEdit}>Edit</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              confirmRemove(item.id, decodeHtmlEntities(item.food_name))
+                            }
+                            hitSlop={8}
+                            accessibilityLabel={`Delete ${item.food_name}`}
+                          >
+                            <Text style={styles.actionDelete}>Delete</Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                      <Text style={styles.itemCal}>{Math.round(Number(item.calories))}</Text>
+                    </View>
+                  ))
+                )}
               </View>
             );
           })}
-          <Text style={styles.hint}>Long-press an item to remove it.</Text>
         </ScrollView>
+
+        <Modal
+          visible={!!editItem}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setEditItem(null)}
+        >
+          <Pressable style={styles.editBackdrop} onPress={() => setEditItem(null)}>
+            <Pressable style={styles.editSheet} onPress={(e) => e.stopPropagation()}>
+              <Text style={styles.editTitle} numberOfLines={2}>
+                {editItem ? decodeHtmlEntities(editItem.food_name) : ''}
+              </Text>
+              <Text style={styles.editSub}>
+                {editItem?.serving_label || 'serving'} per serving
+              </Text>
+              <View style={styles.stepper}>
+                <Pressable
+                  style={styles.stepBtn}
+                  onPress={() =>
+                    setEditServings(Math.max(0.5, Math.round((editServings - 0.5) * 10) / 10))
+                  }
+                >
+                  <Text style={styles.stepGlyph}>−</Text>
+                </Pressable>
+                <Text style={styles.stepVal}>{editServings}</Text>
+                <Pressable
+                  style={styles.stepBtn}
+                  onPress={() =>
+                    setEditServings(Math.round((editServings + 0.5) * 10) / 10)
+                  }
+                >
+                  <Text style={styles.stepGlyph}>+</Text>
+                </Pressable>
+              </View>
+              <Pressable
+                style={[styles.editSave, savingEdit && { opacity: 0.6 }]}
+                onPress={saveEdit}
+                disabled={savingEdit}
+              >
+                <Text style={styles.editSaveText}>{savingEdit ? 'Saving…' : 'Save'}</Text>
+              </Pressable>
+              <Pressable onPress={() => setEditItem(null)} style={{ paddingVertical: 10 }}>
+                <Text style={styles.editCancel}>Cancel</Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
       </SafeAreaView>
     </Screen>
   );
@@ -221,9 +341,9 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   title: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displayMedium,
     fontSize: 36,
-    fontWeight: '700',
+    fontWeight: '500',
     color: colors.onBg,
   },
   todayPill: {
@@ -279,18 +399,47 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 3,
+    marginBottom: 8,
+    gap: 12,
   },
   mealTitle: {
-    fontFamily: fonts.body,
+    fontFamily: fonts.displaySemiBold,
     fontSize: 21,
     color: colors.todayInk,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   mealCal: {
     fontFamily: fonts.body,
     fontWeight: '500',
-    fontSize: 18,
+    fontSize: 16,
+    color: colors.todayMuted,
+    marginTop: 2,
+  },
+  addBtn: {
+    backgroundColor: colors.beige,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  addBtnText: {
+    fontFamily: fonts.displaySemiBold,
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.onBeige,
+  },
+  emptyAdd: {
+    borderWidth: 1,
+    borderColor: colors.foodDivider,
+    borderStyle: 'dashed',
+    borderRadius: 16,
+    paddingVertical: 22,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  emptyAddText: {
+    fontFamily: fonts.body,
+    fontSize: 16,
+    fontWeight: '600',
     color: colors.todayMuted,
   },
   itemRow: {
@@ -315,6 +464,19 @@ const styles = StyleSheet.create({
     fontSize: 16,
     marginTop: 3,
   },
+  itemActions: { flexDirection: 'row', gap: 16, marginTop: 10 },
+  actionEdit: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.pine,
+  },
+  actionDelete: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#B42318',
+  },
   itemCal: {
     fontFamily: fonts.body,
     color: colors.todayInk,
@@ -322,12 +484,59 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginTop: 1,
   },
-  hint: {
+  editBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 30, 28, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  editSheet: {
+    backgroundColor: colors.todayCard,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 22,
+    paddingBottom: 36,
+  },
+  editTitle: {
+    fontFamily: fonts.displaySemiBold,
+    fontSize: 20,
+    color: colors.todayInk,
+    fontWeight: '600',
+  },
+  editSub: {
     fontFamily: fonts.body,
-    color: colors.onBgMuted,
+    fontSize: 14,
+    color: colors.todayMuted,
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 16, marginBottom: 18 },
+  stepBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.beige,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepGlyph: { fontSize: 22, color: colors.onBeige, fontWeight: '600' },
+  stepVal: { fontFamily: fonts.body, fontSize: 22, fontWeight: '700', color: colors.todayInk, minWidth: 36, textAlign: 'center' },
+  editSave: {
+    backgroundColor: colors.beige,
+    borderRadius: 16,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  editSaveText: {
+    fontFamily: fonts.displaySemiBold,
+    fontSize: 17,
+    fontWeight: '600',
+    color: colors.onBeige,
+  },
+  editCancel: {
+    fontFamily: fonts.body,
     fontSize: 15,
+    color: colors.todayMuted,
     textAlign: 'center',
-    marginTop: 10,
-    marginBottom: 10,
+    fontWeight: '600',
   },
 });

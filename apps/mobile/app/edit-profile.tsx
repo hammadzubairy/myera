@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   cmToIn,
@@ -101,7 +102,7 @@ export default function EditProfileScreen() {
       }
       const { profile: next } = await api.updateProfile(body);
       applyProfile(next);
-      router.back();
+      goBackOr('/(tabs)/me');
     } catch (e: any) {
       notify('Update failed', e.message || String(e));
     } finally {
@@ -122,7 +123,7 @@ export default function EditProfileScreen() {
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.top}>
-              <IconBtn onPress={() => router.back()}>
+              <IconBtn onPress={() => goBackOr('/(tabs)/me')}>
                 <Text style={styles.back}>‹</Text>
               </IconBtn>
               <Title>Edit profile</Title>

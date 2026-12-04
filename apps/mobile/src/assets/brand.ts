@@ -10,4 +10,6 @@ export const brand = {
   after1: require('../../assets/brand/after-1.webp'),
   after2: require('../../assets/brand/after-2.webp'),
   after3: require('../../assets/brand/after-3.webp'),
+  /** Body-map figure for Progress → Measurements */
+  bodyLady: require('../../assets/brand/body-measurements-lady.png'),
 } as const;

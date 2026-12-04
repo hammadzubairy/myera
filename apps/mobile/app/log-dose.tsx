@@ -8,7 +8,9 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { goBackOr } from '../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { DateField } from '../src/components/DateTimeFields';
 import { Btn, Chip, Field, IconBtn, Muted, Screen, Title } from '../src/components/ui';
 import { api } from '../src/lib/api';
 import { colors } from '../src/theme';
@@ -59,7 +61,7 @@ export default function LogDoseScreen() {
         amount_mg,
         ...(selectedId ? { regimen_id: selectedId } : {}),
       });
-      router.back();
+      goBackOr('/(tabs)/today');
     } catch (e: any) {
       notify('Could not log dose', e.message || String(e));
     } finally {
@@ -78,7 +80,7 @@ export default function LogDoseScreen() {
         >
           <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
             <View style={styles.top}>
-              <IconBtn onPress={() => router.back()}>
+              <IconBtn onPress={() => goBackOr('/(tabs)/today')}>
                 <Text style={styles.back}>‹</Text>
               </IconBtn>
               <Title>Log dose</Title>
@@ -100,7 +102,7 @@ export default function LogDoseScreen() {
                   </View>
                 </View>
               ) : null}
-              <Field label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} />
+              <DateField label="Date" value={date} onChange={setDate} />
               <Field
                 label="Amount (mg)"
                 value={amount}

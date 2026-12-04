@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { goBackOr } from '../../src/lib/nav';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn, Field, IconBtn, Muted, Screen, Title } from '../../src/components/ui';
 import { KeyboardFormScroll } from '../../src/components/KeyboardFormScroll';
 import { colors, fonts } from '../../src/theme';
+import { friendlyAuthMessage } from '../../src/lib/authErrors';
 import { supabase } from '../../src/lib/supabase';
 import { notify } from '../../src/lib/notify';
 
@@ -23,8 +25,7 @@ export default function SignInScreen() {
       if (error) throw error;
       router.replace('/');
     } catch (e: any) {
-      notify('Sign in failed', e.message || String(e));
-      Alert.alert('Sign in failed', e.message || String(e));
+      notify('Sign in failed', friendlyAuthMessage(e));
     } finally {
       setLoading(false);
     }
@@ -35,14 +36,14 @@ export default function SignInScreen() {
       <SafeAreaView style={styles.safe}>
         <KeyboardFormScroll contentContainerStyle={styles.scroll}>
           <View style={styles.top}>
-            <IconBtn onPress={() => router.back()}>
+            <IconBtn onPress={() => goBackOr('/(auth)/welcome')}>
               <Text style={styles.back}>‹</Text>
             </IconBtn>
-            <Title>Sign in</Title>
-            <View style={{ width: 36 }} />
+            <Title style={styles.title}>Sign in</Title>
+            <View style={styles.topSpacer} />
           </View>
           <Muted style={styles.subtitle}>
-            Use the email and password for your My Era-RX account.
+            Use the email and password for your My Era Rx account.
           </Muted>
           <View style={styles.form}>
             <Field
@@ -88,7 +89,9 @@ const styles = StyleSheet.create({
     marginBottom: 18,
     marginTop: 6,
   },
-  back: { fontSize: 28, color: colors.onBg, lineHeight: 30, marginTop: -2 },
+  back: { fontSize: 28, color: colors.pine, lineHeight: 30, marginTop: -2 },
+  title: { flex: 1, textAlign: 'center' },
+  topSpacer: { width: 36, height: 36 },
   subtitle: { marginBottom: 20 },
   form: { gap: 14 },
   forgotWrap: { alignSelf: 'flex-end', marginTop: -4, marginBottom: 4 },

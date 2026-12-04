@@ -48,6 +48,12 @@ export const updateProfileSchema = z.object({
   units: unitsSchema.optional(),
 });
 
+/** Record Terms + Privacy acceptance (versioned). */
+export const acceptLegalSchema = z.object({
+  terms_version: z.string().min(1).max(40),
+  privacy_version: z.string().min(1).max(40),
+});
+
 export const createRegimenSchema = z.object({
   medication_name: z.string().min(1).max(120),
   amount_mg: z.number().positive().max(100),
